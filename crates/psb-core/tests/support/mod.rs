@@ -152,3 +152,53 @@ pub fn gain_db(x: &mut [f32], db: f32) {
     let g = 10f32.powf(db / 20.0);
     x.iter_mut().for_each(|s| *s *= g);
 }
+
+use psb_core::{AnalysisFrame, AnalysisSettings, Analyzer};
+
+/// Pousse `samples` par blocs de 480 dans un `Analyzer` ; appelle
+/// `on_track_changed` aux instants `track_changes_s`.
+pub fn run_with(
+    sr: u32,
+    samples: &[f32],
+    track_changes_s: &[f32],
+    settings: AnalysisSettings,
+) -> Vec<AnalysisFrame> {
+    let mut a = Analyzer::new(sr, settings);
+    let mut frames = Vec::new();
+    let mut changes: Vec<usize> = track_changes_s
+        .iter()
+        .map(|t| (t * sr as f32) as usize)
+        .collect();
+    changes.sort_unstable();
+    let mut next = 0;
+    for (ci, chunk) in samples.chunks(480).enumerate() {
+        while next < changes.len() && changes[next] <= ci * 480 {
+            a.on_track_changed();
+            next += 1;
+        }
+        a.push_samples(chunk, |_, f| frames.push(f.clone()));
+    }
+    frames
+}
+
+pub fn run(samples: &[f32], track_changes_s: &[f32]) -> Vec<AnalysisFrame> {
+    run_with(SR, samples, track_changes_s, AnalysisSettings::default())
+}
+
+/// Instants (s) des drops.
+pub fn drops(frames: &[AnalysisFrame]) -> Vec<f32> {
+    frames
+        .iter()
+        .filter_map(|f| f.drop.map(|d| d.t_ms as f32 / 1000.0))
+        .collect()
+}
+
+pub fn assert_one_drop_near(frames: &[AnalysisFrame], expected_s: f32) {
+    let d = drops(frames);
+    assert_eq!(d.len(), 1, "drops : {d:?}");
+    assert!(
+        (d[0] - expected_s).abs() <= 1.5,
+        "drop à {} au lieu de {expected_s}",
+        d[0]
+    );
+}

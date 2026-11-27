@@ -1,0 +1,151 @@
+mod support;
+
+use psb_core::DetectorState;
+use support::{Gen, SR, assert_one_drop_near, concat, drops, gain_db, run};
+
+#[test]
+fn classic_edm_structure_gives_one_drop_at_return() {
+    assert_one_drop_near(&run(&Gen::new(SR).classic(), &[]), 28.0);
+}
+
+#[test]
+fn silence_then_loud_start_is_not_a_drop() {
+    let g = Gen::new(SR);
+    let f = run(&concat(vec![g.silence(3.0), g.edm_drop(20.0)]), &[]);
+    assert_eq!(drops(&f), Vec::<f32>::new());
+}
+
+#[test]
+fn ad_break_is_not_a_drop() {
+    let g = Gen::new(SR);
+    let f = run(
+        &concat(vec![g.edm_verse(20.0), g.silence(2.0), g.edm_drop(10.0)]),
+        &[],
+    );
+    assert_eq!(drops(&f), Vec::<f32>::new());
+}
+
+#[test]
+fn crossfade_with_track_change_signal_is_not_a_drop() {
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(15.0),
+        g.edm_breakdown(10.0),
+        g.edm_drop(15.0),
+    ]);
+    assert_eq!(drops(&run(&x, &[25.0])), Vec::<f32>::new());
+}
+
+#[test]
+fn same_audio_without_track_change_signal_drops() {
+    // Témoin du test précédent : c'est bien le signal qui empêche le drop.
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(15.0),
+        g.edm_breakdown(10.0),
+        g.edm_drop(15.0),
+    ]);
+    assert_one_drop_near(&run(&x, &[]), 25.0);
+}
+
+#[test]
+fn cooldown_suppresses_second_drop() {
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(4.0),
+        g.edm_drop(2.0),
+        g.edm_breakdown(4.0),
+        g.edm_drop(10.0),
+    ]);
+    assert_one_drop_near(&run(&x, &[]), 24.0);
+}
+
+#[test]
+fn breakdown_times_out_after_30s() {
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(35.0),
+        g.edm_drop(10.0),
+    ]);
+    assert_eq!(drops(&run(&x, &[])), Vec::<f32>::new());
+}
+
+#[test]
+fn stronger_return_gives_higher_intensity() {
+    let g = Gen::new(SR);
+    let intensity = |db: f32| {
+        let mut d = g.edm_drop(10.0);
+        gain_db(&mut d, db);
+        let f = run(
+            &concat(vec![g.edm_verse(20.0), g.edm_breakdown(8.0), d]),
+            &[],
+        );
+        let ev: Vec<f32> = f
+            .iter()
+            .filter_map(|f| f.drop.map(|d| d.intensity))
+            .collect();
+        assert_eq!(ev.len(), 1, "gain {db} dB : {ev:?}");
+        ev[0]
+    };
+    let (a, b) = (intensity(0.0), intensity(6.0));
+    assert!((0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b));
+    assert!(b > a, "+0 dB : {a}, +6 dB : {b}");
+}
+
+#[test]
+fn state_sequence_is_observable() {
+    let f = run(&Gen::new(SR).classic(), &[]);
+    let mut seq: Vec<DetectorState> = Vec::new();
+    for fr in &f {
+        if seq.last() != Some(&fr.state) {
+            seq.push(fr.state);
+        }
+    }
+    use DetectorState::*;
+    let expected = [WarmUp, Normal, Breakdown, Cooldown];
+    let mut it = seq.iter();
+    for s in expected {
+        assert!(
+            it.any(|x| *x == s),
+            "séquence {seq:?} sans {s:?} dans l'ordre"
+        );
+    }
+}
+
+#[test]
+fn long_silence_is_reported() {
+    let g = Gen::new(SR);
+    let f = run(&concat(vec![g.edm_verse(8.0), g.silence(3.0)]), &[]);
+    assert_eq!(f.last().unwrap().state, DetectorState::Silence);
+}
+
+// Review Focus 3
+#[test]
+fn quiet_music_still_drops() {
+    let mut x = Gen::new(SR).classic();
+    gain_db(&mut x, -35.0);
+    assert_one_drop_near(&run(&x, &[]), 28.0);
+}
+
+// Review Focus 5
+#[test]
+fn content_without_bass_never_drops() {
+    let g = Gen::new(SR);
+    let x: Vec<f32> = g
+        .band_noise(60.0, 300.0, 3000.0, 0.3, 13)
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let t = i as f32 / SR as f32;
+            s * (0.5 + 0.5 * (std::f32::consts::TAU * 2.0 * t).sin())
+        })
+        .collect();
+    let f = run(&x, &[]);
+    assert_eq!(drops(&f), Vec::<f32>::new());
+    assert!(
+        f.iter().all(|fr| fr.state != DetectorState::Breakdown),
+        "Breakdown sans basses"
+    );
+}

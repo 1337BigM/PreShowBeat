@@ -4,17 +4,21 @@
 //! compteur d'échantillons.
 
 mod agc;
+mod analyzer;
 mod bands;
 mod beat;
 mod downmix;
+mod drop;
 mod frame;
 mod settings;
 mod spectrum;
 
 pub use agc::{Agc, AgcOut};
+pub use analyzer::Analyzer;
 pub use bands::{BandLayout, FFT_SIZE, HOP, N_BANDS};
 pub use beat::{BeatDetector, BeatOut};
 pub use downmix::downmix_interleaved;
+pub use drop::{DropDetector, DropOut};
 pub use frame::{AnalysisFrame, DetectorState, DropEvent};
 pub use settings::AnalysisSettings;
 pub use spectrum::{RawBands, SpectrumAnalyzer};
