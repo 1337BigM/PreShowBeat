@@ -49,7 +49,9 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Points ouverts
 
-- **Mémoire fenêtre ouverte** : environ 272 Mo privés (app et WebView2), pour une cible de moins de 120 Mo (spec § 9). À mesurer et réduire en J5. Détails dans la note J3.
+- **Mémoire fenêtre ouverte** : environ 272 Mo privés (app et WebView2).
+  - C'est un **anti-objectif franchi** : le spec § 2 cite « Empreinte d'un Electron (> 200 Mo RAM) ». La cible du § 9 (moins de 120 Mo) est aussi manquée.
+  - Revenir sous 200 Mo est un **critère de sortie de J5**. Détails et pistes dans la note J3.
 - Breakdown qui persiste après un retour des basses non confirmé : une hausse d'énergie ultérieure peut donner un faux drop (défaut antérieur au calage).
 - Calage des beats : le curseur « Sensibilité » n'agit pas sur les drops, et le détecteur de beats reste muet sur plusieurs morceaux réels. À faire avec le visuel (J4).
 - Vérification manuelle en attente : brancher ou débrancher un casque pendant une capture de la sortie système.
