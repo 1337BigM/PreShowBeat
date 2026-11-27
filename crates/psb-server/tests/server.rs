@@ -10,6 +10,8 @@ use psb_server::{Asset, MemoryAssets, ServerConfig, ServerError, ServerHandle, s
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
@@ -39,6 +41,7 @@ async fn server(with_index: bool) -> ServerHandle {
         ServerConfig {
             ports: 0..=0,
             assets: assets(with_index),
+            allowed_origins: Vec::new(),
         },
         Settings::default(),
     )
@@ -333,6 +336,7 @@ async fn falls_back_to_next_free_port() {
         ServerConfig {
             ports: 47900..=47901,
             assets: assets(true),
+            allowed_origins: Vec::new(),
         },
         Settings::default(),
     )
@@ -350,6 +354,7 @@ async fn errors_when_all_ports_are_taken() {
         ServerConfig {
             ports: 47910..=47911,
             assets: assets(true),
+            allowed_origins: Vec::new(),
         },
         Settings::default(),
     )
@@ -367,4 +372,96 @@ fn embedded_overlay_serves_the_vite_build_when_present() {
             .expect("index.html embarqué");
         assert!(index.mime.starts_with("text/html"));
     }
+}
+
+async fn server_allowing(origins: &[&str]) -> ServerHandle {
+    start(
+        ServerConfig {
+            ports: 0..=0,
+            assets: assets(true),
+            allowed_origins: origins.iter().map(|o| o.to_string()).collect(),
+        },
+        Settings::default(),
+    )
+    .await
+    .unwrap()
+}
+
+/// Poignée de main WebSocket avec un en-tête Origin.
+async fn ws_with_origin(
+    port: u16,
+    origin: &str,
+) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
+    let mut req = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("Origin", HeaderValue::from_str(origin).unwrap());
+    tokio_tungstenite::connect_async(req).await.map(|(c, _)| c)
+}
+
+fn http_status(e: tokio_tungstenite::tungstenite::Error) -> u16 {
+    match e {
+        tokio_tungstenite::tungstenite::Error::Http(r) => r.status().as_u16(),
+        e => panic!("erreur inattendue : {e}"),
+    }
+}
+
+/// Requête HTTP brute avec un Host choisi ; renvoie le code.
+async fn raw_status(port: u16, path: &str, host: &str) -> u16 {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(
+        format!(
+            "GET {path} HTTP/1.1
+Host: {host}
+Connection: close
+
+"
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = String::new();
+    s.read_to_string(&mut buf).await.unwrap();
+    buf.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+// Review Focus 4
+#[tokio::test]
+async fn ws_rejects_foreign_origin() {
+    let s = server(true).await;
+    let err = ws_with_origin(s.port(), "https://evil.com")
+        .await
+        .unwrap_err();
+    assert_eq!(http_status(err), 403);
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn ws_accepts_self_and_allowed_origins() {
+    let s = server_allowing(&["http://tauri.localhost"]).await;
+    let port = s.port();
+    for origin in [
+        format!("http://127.0.0.1:{port}"),
+        "http://tauri.localhost".into(),
+    ] {
+        let mut c = ws_with_origin(port, &origin).await.unwrap();
+        assert_eq!(next_json(&mut c).await["type"], "hello", "{origin}");
+    }
+    s.shutdown().await;
+}
+
+// Review Focus 4
+#[tokio::test]
+async fn foreign_host_is_rejected_on_every_route() {
+    let s = server(true).await;
+    for path in ["/overlay", "/overlay/assets/app.js", "/ws"] {
+        assert_eq!(raw_status(s.port(), path, "evil.com").await, 403, "{path}");
+    }
+    assert_eq!(
+        raw_status(s.port(), "/overlay", &format!("localhost:{}", s.port())).await,
+        200
+    );
+    s.shutdown().await;
 }

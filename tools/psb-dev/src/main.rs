@@ -121,6 +121,7 @@ mod app {
                 ServerConfig {
                     ports,
                     assets: Arc::new(EmbeddedOverlay),
+                    allowed_origins: Vec::new(),
                 },
                 settings,
             )

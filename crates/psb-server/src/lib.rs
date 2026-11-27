@@ -2,6 +2,7 @@
 
 mod assets;
 pub mod decimate;
+pub mod guard;
 pub mod protocol;
 mod server;
 

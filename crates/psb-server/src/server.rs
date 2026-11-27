@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use psb_core::{AnalysisFrame, Settings};
@@ -19,6 +20,7 @@ use tokio::task::JoinHandle;
 
 use crate::assets::{AssetSource, EmbeddedOverlay};
 use crate::decimate::Decimator;
+use crate::guard::{host_allowed, origin_allowed};
 use crate::protocol::{CaptureState, ClientMsg, PROTOCOL_VERSION, Role, ServerMsg, Status};
 
 const FRAME_RATE_HZ: u32 = 60;
@@ -28,6 +30,8 @@ const NOT_BUILT: &str = "overlay non compilé : npm run build -w overlay";
 pub struct ServerConfig {
     pub ports: RangeInclusive<u16>,
     pub assets: Arc<dyn AssetSource>,
+    /// Origines acceptées sur `/ws` en plus du serveur lui-même (WebView de l'app).
+    pub allowed_origins: Vec<String>,
 }
 
 impl Default for ServerConfig {
@@ -35,6 +39,7 @@ impl Default for ServerConfig {
         ServerConfig {
             ports: 47800..=47809,
             assets: Arc::new(EmbeddedOverlay),
+            allowed_origins: Vec::new(),
         }
     }
 }
@@ -54,6 +59,8 @@ struct Shared {
     overlay_clients: AtomicUsize,
     decimator: Mutex<Decimator>,
     assets: Arc<dyn AssetSource>,
+    allowed_origins: Vec<String>,
+    port: u16,
     shutdown: watch::Sender<bool>,
 }
 
@@ -170,6 +177,8 @@ pub async fn start(cfg: ServerConfig, settings: Settings) -> Result<ServerHandle
         overlay_clients: AtomicUsize::new(0),
         decimator: Mutex::new(Decimator::new(FRAME_RATE_HZ)),
         assets: cfg.assets,
+        allowed_origins: cfg.allowed_origins,
+        port: addr.port(),
         shutdown,
     });
     let app = Router::new()
@@ -177,6 +186,7 @@ pub async fn start(cfg: ServerConfig, settings: Settings) -> Result<ServerHandle
         .route("/overlay/", get(index))
         .route("/overlay/{*path}", get(asset))
         .route("/ws", get(ws_upgrade))
+        .layer(middleware::from_fn(check_host))
         .with_state(shared.clone());
     let task = tokio::spawn(async move {
         let result = axum::serve(listener, app)
@@ -220,7 +230,29 @@ async fn asset(State(shared): State<Arc<Shared>>, Path(path): Path<String>) -> R
     serve_asset(&shared, &path)
 }
 
-async fn ws_upgrade(State(shared): State<Arc<Shared>>, ws: WebSocketUpgrade) -> Response {
+fn header(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Rebinding DNS : un Host étranger est refusé sur toutes les routes.
+async fn check_host(req: Request, next: Next) -> Response {
+    if host_allowed(header(req.headers(), header::HOST)) {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "hôte refusé").into_response()
+    }
+}
+
+/// L'Origin est vérifiée avant la mise à niveau : rien n'est échangé avec une page tierce.
+async fn ws_upgrade(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let origin = header(&headers, header::ORIGIN);
+    if !origin_allowed(origin, shared.port, &shared.allowed_origins) {
+        return (StatusCode::FORBIDDEN, "origine refusée").into_response();
+    }
     ws.on_upgrade(move |socket| client(socket, shared))
 }
 
