@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PreShowBeat Overlay</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body.preview {
+        background-color: #1b1b1f;
+        background-image: linear-gradient(45deg, #26262c 25%, transparent 25%, transparent 75%, #26262c 75%),
+          linear-gradient(45deg, #26262c 25%, transparent 25%, transparent 75%, #26262c 75%);
+        background-size: 32px 32px;
+        background-position: 0 0, 16px 16px;
+      }
+      #stage { width: 100vw; height: 100vh; object-fit: contain; display: block; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
