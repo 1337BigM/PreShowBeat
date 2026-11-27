@@ -1,0 +1,12 @@
+[package]
+name = "psb-server"
+description = "Serveur local PreShowBeat : overlay HTTP et diffusion WebSocket sur 127.0.0.1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+psb-core = { path = "../psb-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

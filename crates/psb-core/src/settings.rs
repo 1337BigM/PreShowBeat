@@ -53,3 +53,29 @@ impl AnalysisSettings {
         60.0 + 340.0 * self.smoothing
     }
 }
+
+/// Réglages visuels relayés à l'overlay (le cœur ne les interprète pas).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct VisualSettings {
+    pub primary_color: String,
+    pub secondary_color: String,
+    /// Dosage des effets de drop, 0–1.
+    pub effect_intensity: f32,
+}
+
+impl Default for VisualSettings {
+    fn default() -> Self {
+        VisualSettings {
+            primary_color: "#00E5FF".into(),
+            secondary_color: "#FF2BD6".into(),
+            effect_intensity: 0.8,
+        }
+    }
+}
+
+/// Source unique de vérité des réglages (spec § 7.3).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Settings {
+    pub analysis: AnalysisSettings,
+    pub visual: VisualSettings,
+}
