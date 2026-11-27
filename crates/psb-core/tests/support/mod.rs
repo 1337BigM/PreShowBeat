@@ -78,16 +78,35 @@ impl Gen {
                 let t = k as f32 / sr;
                 let f = 45.0 + 10.0 * (-t * 20.0).exp();
                 phase += TAU * f / sr;
-                out[start + k] += amp * (-t * 20.0).exp() * phase.sin();
+                // Fondu de 20 ms en fin de kick : pas de clic de troncature.
+                let fade = ((len - k) as f32 / (0.02 * sr)).min(1.0);
+                out[start + k] += amp * fade * (-t * 20.0).exp() * phase.sin();
             }
             start += period;
         }
         out
     }
+    /// Enveloppe des kicks (1 au départ de chaque kick, décroissance exp.).
+    pub fn kick_env(&self, bpm: f32, secs: f32) -> Vec<f32> {
+        let sr = self.sr as f32;
+        let period = (60.0 / bpm * sr).round() as usize;
+        (0..self.n(secs))
+            .map(|i| (-((i % period) as f32 / sr) * 8.0).exp())
+            .collect()
+    }
+    /// Basse continue « sidechainée » : elle s'efface sous chaque kick, comme en production EDM.
+    pub fn sidechained_bass(&self, freq: f32, bpm: f32, secs: f32, amp: f32) -> Vec<f32> {
+        let env = self.kick_env(bpm, secs);
+        self.sine(freq, secs, amp)
+            .into_iter()
+            .zip(env)
+            .map(|(x, e)| x * (1.0 - 0.85 * e))
+            .collect()
+    }
     pub fn edm_verse(&self, secs: f32) -> Vec<f32> {
         mix(&[
             &self.kicks(128.0, secs, 0.5),
-            &self.sine(55.0, secs, 0.3),
+            &self.sidechained_bass(55.0, 128.0, secs, 0.3),
             &self.band_noise(secs, 6000.0, 12000.0, 0.05, 7),
         ])
     }
@@ -100,7 +119,7 @@ impl Gen {
     pub fn edm_drop(&self, secs: f32) -> Vec<f32> {
         mix(&[
             &self.kicks(128.0, secs, 0.7),
-            &self.sine(55.0, secs, 0.45),
+            &self.sidechained_bass(55.0, 128.0, secs, 0.45),
             &self.band_noise(secs, 6000.0, 12000.0, 0.05, 7),
         ])
     }
