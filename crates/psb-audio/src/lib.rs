@@ -5,6 +5,10 @@
 
 mod logic;
 mod types;
+#[cfg(windows)]
+mod windows;
 
 pub use logic::*;
 pub use types::*;
+#[cfg(windows)]
+pub use windows::{SystemMediaEvents, WasapiBackend, windows_build};
