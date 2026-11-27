@@ -201,7 +201,7 @@ Le cœur ne fait aucun affichage ni log formaté pour l'écran : il retourne des
 - Routes :
   - `GET /overlay` : page overlay (assets embarqués)
   - `GET /overlay?preview=1` : même page, affichage de l'aperçu (fond damier, pas de son)
-  - `GET /user/logo` : logo choisi par l'utilisateur (lu depuis son chemin)
+  - `GET /user/logo` : image choisie par l'utilisateur, recopiée en 512×512 dans le dossier de configuration de l'app (voir la conception J4, § 5.4)
   - `GET /ws` : WebSocket
 - Envoi des trames à **60 Hz** (décimation des ~94 analyses/s, en gardant les maxima de `beat` et tout `drop`). ~250 octets par trame en JSON → ~15 Ko/s par client.
 - Diffusion multi-clients via `tokio::sync::broadcast` (trames) et `tokio::sync::watch` (réglages). Un client lent perd des trames, il ne bloque rien.
@@ -215,7 +215,9 @@ Serveur → client :
 {"type":"drop","t":123460,"intensity":0.9}
 {"type":"settings","settings":{...}}
 {"type":"status","capturing":true,"source":"Spotify.exe","clients":2}
+{"type":"countdown","state":"running","remaining_ms":95000,"total_ms":120000}
 ```
+`hello` porte aussi l'état du compte à rebours (champ `countdown`). Ajouts de J4 : un client ignore les types et champs inconnus, la version reste 1.
 Client → serveur : rien en V1, sauf `{"type":"hello","role":"overlay"|"preview"}` pour compter les clients OBS. Un client dont `v` ne correspond pas affiche un message « version incompatible ».
 
 ### 7.3 Réglages
@@ -238,7 +240,7 @@ Client → serveur : rien en V1, sauf `{"type":"hello","role":"overlay"|"preview
 
 Canevas 1920×1080, fond transparent, mise à l'échelle CSS pour d'autres résolutions.
 
-- Spectre circulaire (64 bandes en miroir = 128 barres) autour d'un logo central.
+- Spectre circulaire (64 bandes en miroir = 128 barres) autour d'un logo central. Seconde disposition au choix : barres en bas (overlay de J2). Détails : `docs/specs/2026-11-27-j4-theme-pulse-design.md`.
 - Logo et cercle qui grossissent avec `bass` ; halo modulé par `energy`.
 - Particules dont la vitesse suit `energy`.
 - Sur drop : flash, onde de choc, léger tremblement, dosés par `intensity` × curseur « Intensité des effets ».
@@ -359,7 +361,7 @@ PreShowBeat/
 | **J2 — Prototype bout en bout** | `psb-audio` propre (capture + sessions média) + `psb-server` + overlay minimal (barres + flash drop), lancé par un binaire dev sans UI, avec option `--record-trace` | Overlay réactif dans OBS sur de la vraie musique |
 | **J2b — Calage** | Enregistrer les traces des 4 morceaux de référence (+ un enchaînement en fondu), ajuster les seuils avec `psb-replay` | Critère du § 12 atteint |
 | **J3 — App Tauri** | Fenêtre, choix de source, curseurs, aperçu, statut, copier l'URL, persistance, single-instance, quitter propre | Usage complet sans console |
-| **J4 — Thème « Pulse »** | Spectre circulaire, logo, particules, effets de drop, texte, compte à rebours, mode repos | Rendu final dans OBS |
+| **J4 — Thème « Pulse »** | Spectre circulaire (et disposition en bas), logo, particules, effets de drop, texte, compte à rebours, mode repos, calage des beats | Rendu final dans OBS |
 | **J5 — Robustesse** | Ré-attache, repli Windows 10, fallback de port, mesures CPU/RAM, logs fichier | Liste de contrôle manuelle, cibles § 9 |
 | **J6 — Publication** | CI, release NSIS, README (installation, OBS, synchro, SmartScreen, DMCA), licence, captures | Tag `v1.0.0` → installeur téléchargeable |
 
