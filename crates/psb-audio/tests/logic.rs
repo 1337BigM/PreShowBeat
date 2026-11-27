@@ -1,0 +1,167 @@
+use psb_audio::{
+    MediaEvent, MediaSnapshot, ProcEntry, ReattachWatcher, SourceId, TrackTracker, WatchEvent,
+    find_target, media_session_matches, root_pid, silence_frames, sources_from_sessions,
+    supports_app_capture,
+};
+
+fn p(pid: u32, parent: Option<u32>, exe: &str) -> ProcEntry {
+    ProcEntry {
+        pid,
+        parent,
+        exe: exe.into(),
+    }
+}
+
+fn procs() -> Vec<ProcEntry> {
+    vec![
+        p(0, None, "[System Process]"),
+        p(900, None, "explorer.exe"),
+        p(1960, Some(900), "Metrolist.exe"),
+        p(13716, Some(1960), "Metrolist.exe"),
+        p(50352, Some(900), "Discord.exe"),
+        p(40448, Some(50352), "discord.exe"),
+    ]
+}
+
+fn snap(title: &str, playing: bool) -> MediaSnapshot {
+    MediaSnapshot {
+        app_id: "Metrolist.Desktop".into(),
+        title: title.into(),
+        artist: "LONOWN, riserayss".into(),
+        playing,
+    }
+}
+
+#[test]
+fn root_pid_climbs_same_exe_parents() {
+    assert_eq!(root_pid(&procs(), 13716), 1960);
+    // Comparaison des noms insensible à la casse.
+    assert_eq!(root_pid(&procs(), 40448), 50352);
+    assert_eq!(root_pid(&procs(), 900), 900);
+    assert_eq!(root_pid(&procs(), 4242), 4242);
+}
+
+#[test]
+fn find_target_returns_root_pid() {
+    assert_eq!(find_target(&procs(), "metrolist.exe"), Some(1960));
+    assert_eq!(find_target(&procs(), "Spotify.exe"), None);
+}
+
+#[test]
+fn sources_are_deduped_across_outputs() {
+    let s = sources_from_sessions(
+        &[
+            (13716, false),
+            (13716, true),
+            (40448, false),
+            (0, false),
+            (9999, true),
+        ],
+        &procs(),
+    );
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert_eq!(
+        s[0].id,
+        SourceId::App {
+            exe: "Metrolist.exe".into()
+        }
+    );
+    assert!(s[0].active);
+    assert_eq!(s[0].label, "Metrolist");
+    assert_eq!(
+        s[1].id,
+        SourceId::App {
+            exe: "Discord.exe".into()
+        }
+    );
+    assert!(!s[1].active);
+}
+
+#[test]
+fn media_app_ids_match_exe_names() {
+    assert!(media_session_matches("Metrolist.Desktop", "Metrolist.exe"));
+    assert!(media_session_matches("Chrome", "chrome.exe"));
+    assert!(media_session_matches(
+        "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+        "Spotify.exe"
+    ));
+    assert!(!media_session_matches("Chrome", "Metrolist.exe"));
+    assert!(!media_session_matches("Chrome", ""));
+}
+
+// Review Focus 4
+#[test]
+fn tracker_ignores_baseline_empty_titles_and_repeats() {
+    let mut t = TrackTracker::new();
+    assert_eq!(
+        t.observe(&snap("starly (Slowed)", true)),
+        None,
+        "1er instantané = référence"
+    );
+    assert_eq!(t.observe(&snap("starly (Slowed)", true)), None);
+    assert_eq!(t.observe(&snap("", true)), None, "titre vide (pub)");
+    assert_eq!(
+        t.observe(&snap("Loop", true)),
+        Some(MediaEvent::TrackChanged {
+            app_id: "Metrolist.Desktop".into(),
+            title: "Loop".into(),
+            artist: "LONOWN, riserayss".into()
+        })
+    );
+    assert_eq!(
+        t.observe(&snap("Loop", false)),
+        Some(MediaEvent::PlaybackPaused)
+    );
+    assert_eq!(t.observe(&snap("Loop", false)), None);
+    assert_eq!(
+        t.observe(&snap("Loop", true)),
+        Some(MediaEvent::PlaybackResumed)
+    );
+}
+
+#[test]
+fn tracker_resumes_after_ad_on_a_new_title_only() {
+    let mut t = TrackTracker::new();
+    t.observe(&snap("Loop", true));
+    assert_eq!(t.observe(&snap("", true)), None);
+    // Retour du même titre après la pub : pas de changement de morceau.
+    assert_eq!(t.observe(&snap("Loop", true)), None);
+}
+
+#[test]
+fn app_capture_needs_build_20348() {
+    assert!(!supports_app_capture(19045));
+    assert!(supports_app_capture(20348));
+    assert!(supports_app_capture(26200));
+}
+
+#[test]
+fn silence_frames_cover_waited_time() {
+    assert_eq!(silence_frames(200, 48_000), 9_600);
+    assert_eq!(silence_frames(0, 48_000), 0);
+}
+
+// Review Focus 1
+#[test]
+fn watcher_reports_loss_then_new_pid() {
+    let mut w = ReattachWatcher::new("Metrolist.exe".into());
+    assert_eq!(w.poll(&procs()), WatchEvent::Found(1960));
+    assert_eq!(w.poll(&procs()), WatchEvent::Unchanged);
+    let without: Vec<ProcEntry> = procs()
+        .into_iter()
+        .filter(|e| e.exe != "Metrolist.exe")
+        .collect();
+    assert_eq!(w.poll(&without), WatchEvent::Lost);
+    assert_eq!(w.poll(&without), WatchEvent::Unchanged);
+    let mut relaunched = without.clone();
+    relaunched.push(p(2222, Some(900), "Metrolist.exe"));
+    relaunched.push(p(2300, Some(2222), "Metrolist.exe"));
+    assert_eq!(w.poll(&relaunched), WatchEvent::Found(2222));
+}
+
+#[test]
+fn watcher_starts_lost_when_target_is_absent() {
+    let mut w = ReattachWatcher::new("Spotify.exe".into());
+    assert_eq!(w.poll(&procs()), WatchEvent::Lost);
+    assert_eq!(w.poll(&procs()), WatchEvent::Unchanged);
+}
