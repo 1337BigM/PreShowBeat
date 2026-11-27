@@ -110,6 +110,19 @@ fn trace_with_misplaced_drop_fails() {
 }
 
 #[test]
+fn expect_with_no_reference_track_fails() {
+    let path = write_trace(
+        "unknown.psbtrace",
+        "Inconnu",
+        "Personne",
+        &Gen::new(SR).classic(),
+    );
+    let (code, text) = replay(&[path.to_str().unwrap(), "--expect", &reference_file()]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("aucun morceau de référence"), "{text}");
+}
+
+#[test]
 fn expect_requires_a_trace() {
     let path = temp_path("tiny.wav");
     let spec = hound::WavSpec {

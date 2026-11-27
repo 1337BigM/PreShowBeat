@@ -118,13 +118,15 @@ fn write_csv(path: &Path, frames: &[AnalysisFrame]) -> std::io::Result<()> {
     w.flush()
 }
 
-/// Évalue chaque morceau de la trace ; renvoie vrai si tout est conforme.
+/// Évalue chaque morceau de la trace ; renvoie vrai si tout est conforme
+/// et qu'au moins un morceau de référence a été évalué.
 fn report_expectations(
     refs: &[ReferenceTrack],
     frames: &[AnalysisFrame],
     segments: &[Segment],
 ) -> bool {
     let mut ok = true;
+    let mut evaluated = 0usize;
     for (i, seg) in segments.iter().enumerate() {
         let end_ms = segments.get(i + 1).map_or(u64::MAX, |s| s.start_ms);
         let Some(track) = reference::find_track(refs, &seg.title, &seg.artist) else {
@@ -164,6 +166,11 @@ fn report_expectations(
             println!("  INATTENDU         drop à {t:5.1} s");
         }
         ok &= r.passed();
+        evaluated += 1;
+    }
+    if evaluated == 0 {
+        println!("\nÉCHEC : aucun morceau de référence évalué dans cette trace");
+        return false;
     }
     ok
 }
