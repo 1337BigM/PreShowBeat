@@ -50,3 +50,20 @@ export function sliderPatch(key: SliderKey, value: number): SettingsPatch {
 export function colorPatch(which: "primary" | "secondary", hex: string): SettingsPatch {
   return { visual: { [`${which}_color`]: hex } };
 }
+
+export interface SourceOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Options de la liste des sources. Tant que rien n'est choisi, une option vide en tête :
+ * choisir la première source déclenche alors bien un changement. Une source mémorisée mais
+ * absente reste visible.
+ */
+export function sourceOptions(list: { id: string; label: string; active: boolean }[], selected: string | null): SourceOption[] {
+  const options = list.map((s) => ({ value: s.id, label: `${s.active ? "● " : ""}${s.label}` }));
+  if (!selected) return [{ value: "", label: "Choisir une source…" }, ...options];
+  if (!list.some((s) => s.id === selected)) options.push({ value: selected, label: `${selected} (absente)` });
+  return options;
+}

@@ -3,7 +3,15 @@
 import { connect } from "../../../overlay/src/connection.ts";
 import type { Settings } from "../../../overlay/src/protocol.ts";
 import * as api from "./api.ts";
-import { captureLabel, colorPatch, obsLabel, sliderPatch, stateLabel, type SliderKey } from "./labels.ts";
+import {
+  captureLabel,
+  colorPatch,
+  obsLabel,
+  sliderPatch,
+  sourceOptions,
+  stateLabel,
+  type SliderKey,
+} from "./labels.ts";
 import { applyMessage, initialLive, tick } from "./live.ts";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -41,14 +49,9 @@ function showSettings(s: Settings): void {
 }
 
 async function refreshSources(selected: string | null): Promise<void> {
-  const list = await api.listSources();
-  sourceSel.replaceChildren(
-    ...list.map((s) => new Option(`${s.active ? "● " : ""}${s.label}`, s.id)),
-  );
-  if (selected && !list.some((s) => s.id === selected)) {
-    sourceSel.add(new Option(`${selected} (absente)`, selected));
-  }
-  if (selected) sourceSel.value = selected;
+  const options = sourceOptions(await api.listSources(), selected);
+  sourceSel.replaceChildren(...options.map((o) => new Option(o.label, o.value)));
+  sourceSel.value = selected ?? "";
 }
 
 function render(): void {
@@ -130,7 +133,9 @@ function select(id: string): void {
   api.selectSource(id).then(syncSource).catch(report);
 }
 
-sourceSel.addEventListener("change", () => select(sourceSel.value));
+sourceSel.addEventListener("change", () => {
+  if (sourceSel.value) select(sourceSel.value);
+});
 
 $("#refresh").addEventListener("click", () => {
   refreshSources(sourceSel.value || null).catch(report);

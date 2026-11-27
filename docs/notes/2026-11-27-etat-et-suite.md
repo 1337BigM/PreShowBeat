@@ -38,7 +38,15 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - 7 : app Tauri `app/src-tauri` (crate `preshowbeat`) : serveur, contrôleur, instance unique, arrêt propre, notifications.
 - 8 : UI de contrôle `app/ui` (TypeScript sans framework) et pause de l'aperçu quand la fenêtre est cachée.
 - 9 : CI (tests et build de l'UI), vérification J3 (démo de l'auteur, contrôles de l'exécutable final).
-- Tests : 168 tests Rust, 7 de l'overlay et 7 de l'UI.
+- Après la revue de fin de branche :
+  - commandes de l'UI exécutées dans leur ordre d'arrivée, seul le dernier changement de source appliqué ;
+  - cinq correctifs mineurs :
+    - un moteur précédent mort ne bloque plus un changement de source ;
+    - un fichier de réglages illisible n'est jamais écrasé (`LoadOutcome::Unreadable`) ;
+    - un fichier relu est ramené à la version courante ;
+    - la liste des sources s'ouvre sur une option vide ;
+    - une fermeture tardive de l'ancien WebSocket est ignorée.
+- Tests : 172 tests Rust, 8 de l'overlay et 8 de l'UI.
 
 Points ouverts de J2 **clos** par le plan 3 :
 - décimateur figé quand le temps recule ;

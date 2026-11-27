@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { captureLabel, colorPatch, obsLabel, sliderPatch, stateLabel } from "./labels.ts";
+import { captureLabel, colorPatch, obsLabel, sliderPatch, sourceOptions, stateLabel } from "./labels.ts";
 import type { CaptureState, Status } from "../../../overlay/src/protocol.ts";
 
 const status = (capture: CaptureState): Status => ({
@@ -31,4 +31,18 @@ test("patch d'un curseur d'analyse et d'un curseur visuel", () => {
   assert.deepEqual(sliderPatch("drop_threshold", 0.6), { analysis: { drop_threshold: 0.6 } });
   assert.deepEqual(sliderPatch("effect_intensity", 0.3), { visual: { effect_intensity: 0.3 } });
   assert.deepEqual(colorPatch("secondary", "#112233"), { visual: { secondary_color: "#112233" } });
+});
+
+test("options de source : vide tant que rien n'est choisi, source absente signalée", () => {
+  const list = [
+    { id: "system", label: "Sortie par défaut", active: true },
+    { id: "A.exe", label: "A", active: false },
+  ];
+  assert.deepEqual(sourceOptions(list, null), [
+    { value: "", label: "Choisir une source…" },
+    { value: "system", label: "● Sortie par défaut" },
+    { value: "A.exe", label: "A" },
+  ]);
+  assert.deepEqual(sourceOptions(list, "A.exe").map((o) => o.value), ["system", "A.exe"]);
+  assert.deepEqual(sourceOptions(list, "B.exe").at(-1), { value: "B.exe", label: "B.exe (absente)" });
 });

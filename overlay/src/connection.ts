@@ -28,6 +28,8 @@ export function connect(url: string, handlers: Handlers, role: "overlay" | "prev
       handlers.onOpen();
     };
     socket.onmessage = (ev) => {
+      // Après l'arrêt, un message tardif de l'ancien socket est ignoré.
+      if (stopped) return;
       try {
         handlers.onMessage(JSON.parse(String(ev.data)) as ServerMsg);
       } catch {
@@ -35,8 +37,11 @@ export function connect(url: string, handlers: Handlers, role: "overlay" | "prev
       }
     };
     socket.onclose = () => {
+      // Fermeture voulue par l'appelant : il a déjà pris l'arrêt en compte, et une
+      // fermeture tardive ne doit pas toucher à une connexion plus récente.
+      if (stopped) return;
       handlers.onClose();
-      if (!stopped) timer = setTimeout(open, nextDelayMs(attempt++));
+      timer = setTimeout(open, nextDelayMs(attempt++));
     };
   };
   open();
