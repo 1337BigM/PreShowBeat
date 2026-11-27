@@ -1,0 +1,38 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node / front
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Tauri
+app/src-tauri/gen/
+app/src-tauri/target/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Données locales (traces d'analyse dérivées de musique protégée)
+traces/
+*.psbtrace
+
+# Spikes jetables (seules leurs conclusions sont versionnées, dans docs/)
+spikes/
+
+# Logs et temporaires
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Éditeurs
+.vscode/*
+!.vscode/extensions.json
+.idea/
