@@ -27,7 +27,8 @@ function circle(w: number, h: number): Geometry {
   const cx = w / 2;
   const cy = h * 0.45;
   const radius = h * 0.16;
-  const maxLen = h * 0.14;
+  // 0,14 × h × 1,25 : amplitude relevée de 25 % (retour de l'auteur, barres trop « fixes »).
+  const maxLen = h * 0.175;
   const bars = new Float32Array(4 * BAR_COUNT);
   for (let i = 0; i < N_HALF; i++) {
     // Basses en haut (−π/2), aigus en bas (π/2), côté droit ; miroir vertical à gauche.
@@ -40,7 +41,7 @@ function circle(w: number, h: number): Geometry {
       bars[4 * j + 3] = maxLen;
     }
   }
-  return { cx, cy, radius, bars, titleY: h * 0.84, countdownY: h * 0.92, textMaxWidth: w * 0.9 };
+  return { cx, cy, radius, bars, titleY: h * 0.86, countdownY: h * 0.935, textMaxWidth: w * 0.9 };
 }
 
 function bottom(w: number, h: number): Geometry {

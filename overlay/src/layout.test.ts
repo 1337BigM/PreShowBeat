@@ -42,3 +42,26 @@ test("le texte a une largeur maximale qui tient dans le canevas", () => {
     assert.ok(g.textMaxWidth > 0 && g.textMaxWidth <= 1920 * 0.9, `${layout} : ${g.textMaxWidth}`);
   }
 });
+
+test("les barres du cercle ont 25 % d'amplitude de plus qu'en J4 initial", () => {
+  // Retour de l'auteur : barres du cercle trop « fixes » (longueur maximale 0,14 × h avant).
+  const g = geometry("circle", 1920, 1080);
+  for (let j = 0; j < 128; j++) assert.ok(Math.abs(g.bars[4 * j + 3] - 1080 * 0.14 * 1.25) < 1e-3);
+});
+
+test("à fond, les barres du cercle restent dans le canevas", () => {
+  const g = geometry("circle", 1920, 1080);
+  // Pulsation maximale du cercle : 1 + 0,12 (basses) + 0,05 (kick) + 0,04 (repos).
+  const r = g.radius * 1.21;
+  const reach = r + g.bars[3];
+  assert.ok(g.cy - reach > 0 && g.cy + reach < 1080, `portée ${reach}`);
+});
+
+test("à fond, les barres du cercle ne touchent pas le titre", () => {
+  const g = geometry("circle", 1920, 1080);
+  const reach = g.cy + g.radius * 1.21 + g.bars[3];
+  // Titre en 72 px centré verticalement : il commence 36 px au-dessus de titleY.
+  assert.ok(reach < g.titleY - 36, `barres jusqu'à ${reach}, titre dès ${g.titleY - 36}`);
+  // Le décompte (56 px) reste dans le canevas.
+  assert.ok(g.countdownY + 28 < 1080);
+});
