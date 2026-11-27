@@ -1,4 +1,5 @@
 use psb_core::{AnalysisFrame, DetectorState, DropEvent, N_BANDS, Settings};
+use psb_server::countdown::{Countdown, CountdownState, CountdownView};
 use psb_server::decimate::Decimator;
 use psb_server::protocol::{
     CaptureState, ClientMsg, FrameMsg, PROTOCOL_VERSION, Role, ServerMsg, Status,
@@ -39,6 +40,7 @@ fn hello_carries_version_settings_and_status() {
     let msg = ServerMsg::Hello {
         v: PROTOCOL_VERSION,
         settings: Settings::default(),
+        countdown: Countdown::Idle.view(0),
         status: Status {
             capturing: true,
             capture: CaptureState::Running,
@@ -175,4 +177,35 @@ fn status_json_carries_capture_state() {
         (v["capture"].as_str(), v["capturing"].as_bool()),
         (Some("lost"), Some(false))
     );
+}
+
+#[test]
+fn countdown_message_shape() {
+    let msg = ServerMsg::Countdown(CountdownView {
+        state: CountdownState::Running,
+        remaining_ms: 95_000,
+        total_ms: 120_000,
+    });
+    assert_eq!(
+        serde_json::to_string(&msg).unwrap(),
+        r#"{"type":"countdown","state":"running","remaining_ms":95000,"total_ms":120000}"#
+    );
+}
+
+#[test]
+fn hello_carries_countdown() {
+    let msg = ServerMsg::Hello {
+        v: PROTOCOL_VERSION,
+        settings: Settings::default(),
+        countdown: Countdown::start(60_000, 0).view(10_000),
+        status: Status {
+            capturing: false,
+            capture: CaptureState::Stopped,
+            source: None,
+            clients: 0,
+        },
+    };
+    let v: serde_json::Value = serde_json::to_value(&msg).unwrap();
+    assert_eq!(v["countdown"]["state"], "running");
+    assert_eq!(v["countdown"]["remaining_ms"], 50_000);
 }

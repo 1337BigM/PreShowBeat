@@ -33,11 +33,19 @@ export interface Status {
   clients: number;
 }
 
+export interface CountdownView {
+  state: "idle" | "running" | "finished";
+  remaining_ms: number;
+  total_ms: number;
+}
+
 export type ServerMsg =
-  | { type: "hello"; v: number; settings: Settings; status: Status }
+  /** `countdown` absent d'une app J3. */
+  | { type: "hello"; v: number; settings: Settings; status: Status; countdown?: CountdownView }
   | { type: "frame"; t: number; b: number[]; bass: number; mid: number; high: number; energy: number; beat: number; state: DetectorState }
   | { type: "drop"; t: number; intensity: number }
   | { type: "settings"; settings: Settings }
-  | ({ type: "status" } & Status);
+  | ({ type: "status" } & Status)
+  | ({ type: "countdown" } & CountdownView);
 
 export const PROTOCOL_VERSION = 1;

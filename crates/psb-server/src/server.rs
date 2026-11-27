@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -19,6 +19,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 use crate::assets::{AssetSource, EmbeddedOverlay};
+use crate::countdown::{Countdown, CountdownView};
 use crate::decimate::Decimator;
 use crate::guard::{host_allowed, origin_allowed};
 use crate::protocol::{CaptureState, ClientMsg, PROTOCOL_VERSION, Role, ServerMsg, Status};
@@ -62,6 +63,9 @@ struct Shared {
     allowed_origins: Vec<String>,
     port: u16,
     shutdown: watch::Sender<bool>,
+    /// Origine de l'horloge du compte à rebours.
+    started: Instant,
+    countdown: Mutex<Countdown>,
 }
 
 impl Shared {
@@ -73,6 +77,22 @@ impl Shared {
             source,
             clients: self.overlay_clients.load(Ordering::Relaxed),
         }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn countdown(&self) -> CountdownView {
+        self.countdown
+            .lock()
+            .expect("verrou du compte à rebours")
+            .view(self.now_ms())
+    }
+
+    fn set_countdown(&self, c: Countdown) {
+        *self.countdown.lock().expect("verrou du compte à rebours") = c;
+        self.broadcast(&ServerMsg::Countdown(self.countdown()));
     }
 
     fn broadcast(&self, msg: &ServerMsg) {
@@ -139,6 +159,20 @@ impl ServerHandle {
         self.shared.status()
     }
 
+    /// Lance le compte à rebours, ou le relance depuis la durée complète.
+    pub fn start_countdown(&self, total_ms: u64) {
+        let c = Countdown::start(total_ms, self.shared.now_ms());
+        self.shared.set_countdown(c);
+    }
+
+    pub fn reset_countdown(&self) {
+        self.shared.set_countdown(Countdown::Idle);
+    }
+
+    pub fn countdown(&self) -> CountdownView {
+        self.shared.countdown()
+    }
+
     pub fn overlay_clients(&self) -> usize {
         self.shared.overlay_clients.load(Ordering::Relaxed)
     }
@@ -180,6 +214,8 @@ pub async fn start(cfg: ServerConfig, settings: Settings) -> Result<ServerHandle
         allowed_origins: cfg.allowed_origins,
         port: addr.port(),
         shutdown,
+        started: Instant::now(),
+        countdown: Mutex::new(Countdown::Idle),
     });
     let app = Router::new()
         .route("/overlay", get(index))
@@ -263,6 +299,7 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>) {
         v: PROTOCOL_VERSION,
         settings: shared.settings.borrow().clone(),
         status: shared.status(),
+        countdown: shared.countdown(),
     };
     let Ok(json) = serde_json::to_string(&hello) else {
         return;

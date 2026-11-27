@@ -1,6 +1,8 @@
 //! Protocole JSON v1 entre le serveur et l'overlay (spec § 7.2).
 
 use psb_core::{AnalysisFrame, DetectorState, Settings};
+
+use crate::countdown::CountdownView;
 use serde::{Deserialize, Serialize, Serializer};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -70,6 +72,8 @@ pub enum ServerMsg {
         v: u32,
         settings: Settings,
         status: Status,
+        /// Ajout J4 : état du compte à rebours pour un client arrivé en cours de route.
+        countdown: CountdownView,
     },
     Frame(FrameMsg),
     Drop {
@@ -80,6 +84,8 @@ pub enum ServerMsg {
         settings: Settings,
     },
     Status(Status),
+    /// Ajout J4.
+    Countdown(CountdownView),
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

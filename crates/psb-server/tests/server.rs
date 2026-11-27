@@ -465,3 +465,45 @@ async fn foreign_host_is_rejected_on_every_route() {
     );
     s.shutdown().await;
 }
+
+// --- Compte à rebours ---
+
+#[tokio::test]
+async fn late_client_gets_countdown_in_hello() {
+    let srv = server(true).await;
+    srv.start_countdown(120_000);
+    let mut c = ws(srv.port(), "overlay").await;
+    let hello = next_of(&mut c, "hello").await;
+    assert_eq!(hello["countdown"]["state"], "running");
+    let remaining = hello["countdown"]["remaining_ms"].as_u64().unwrap();
+    assert!(remaining > 0 && remaining <= 120_000, "{remaining}");
+    assert_eq!(hello["countdown"]["total_ms"], 120_000);
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn start_twice_restarts_full_duration() {
+    let srv = server(true).await;
+    srv.start_countdown(120_000);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(srv.countdown().remaining_ms < 119_900);
+    srv.start_countdown(120_000);
+    assert!(srv.countdown().remaining_ms > 119_900);
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn countdown_changes_are_broadcast() {
+    let srv = server(true).await;
+    let mut c = ws(srv.port(), "overlay").await;
+    let hello = next_of(&mut c, "hello").await;
+    assert_eq!(hello["countdown"]["state"], "idle");
+    srv.start_countdown(30_000);
+    let started = next_of(&mut c, "countdown").await;
+    assert_eq!(started["state"], "running");
+    assert_eq!(started["total_ms"], 30_000);
+    srv.reset_countdown();
+    let reset = next_of(&mut c, "countdown").await;
+    assert_eq!(reset["state"], "idle");
+    srv.shutdown().await;
+}
