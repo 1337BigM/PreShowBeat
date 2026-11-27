@@ -149,3 +149,32 @@ fn content_without_bass_never_drops() {
         "Breakdown sans basses"
     );
 }
+
+/// Revue finale : une voix masculine (fondamentale dans 30–150 Hz) ne doit déclencher aucun drop.
+#[test]
+fn male_voice_never_drops() {
+    for (f0, seed) in [
+        (85.0, 4),
+        (100.0, 5),
+        (125.0, 3),
+        (140.0, 6),
+        (160.0, 9),
+        (180.0, 7),
+    ] {
+        let f = run(&support::voice(SR, 240.0, f0, seed), &[]);
+        assert_eq!(drops(&f), Vec::<f32>::new(), "f0 = {f0} Hz");
+    }
+}
+
+#[test]
+fn short_gap_before_drop_still_drops() {
+    // Coupure de 0,8 s juste avant le drop (effet de production courant).
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(8.0),
+        g.silence(0.8),
+        g.edm_drop(10.0),
+    ]);
+    assert_one_drop_near(&run(&x, &[]), 28.8);
+}

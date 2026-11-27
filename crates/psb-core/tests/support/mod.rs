@@ -133,6 +133,42 @@ impl Gen {
     }
 }
 
+/// Voix parlée synthétique (podcast) : phrases de 3 à 5 s, fondamentale `f0` ±10 %,
+/// harmoniques en 1/n jusqu'à 4 kHz, syllabes à 4 Hz, pauses de 2,5 s à −50 dBFS.
+pub fn voice(sr: u32, secs: f32, f0: f32, seed: u32) -> Vec<f32> {
+    let srf = sr as f32;
+    let mut r = Lcg::new(seed);
+    let n = (secs * srf) as usize;
+    let mut out = vec![0.0f32; n];
+    let mut t0 = 0usize;
+    let mut phase = [0.0f32; 30];
+    while t0 < n {
+        let plen = ((3.0 + 2.0 * r.unit()) * srf) as usize;
+        let f = f0 * (0.9 + 0.2 * r.unit());
+        for k in 0..plen.min(n - t0) {
+            let t = k as f32 / srf;
+            let syll = (0.5 - 0.5 * (TAU * 4.0 * t).cos()).powi(2);
+            let mut s = 0.0;
+            for (h, ph) in phase.iter_mut().enumerate().skip(1) {
+                let fh = f * h as f32 * (1.0 + 0.03 * (TAU * 0.7 * t).sin());
+                if fh > 4000.0 {
+                    break;
+                }
+                *ph += TAU * fh / srf;
+                s += ph.sin() / h as f32;
+            }
+            out[t0 + k] = 0.15 * syll * s;
+        }
+        t0 += plen;
+        let pause = (2.5 * srf) as usize;
+        for k in 0..pause.min(n.saturating_sub(t0)) {
+            out[t0 + k] = 0.003 * r.next_f32();
+        }
+        t0 += pause;
+    }
+    out
+}
+
 pub fn mix(parts: &[&[f32]]) -> Vec<f32> {
     let len = parts.iter().map(|p| p.len()).max().unwrap_or(0);
     let mut out = vec![0.0; len];

@@ -7,6 +7,9 @@ use crate::beat::BeatOut;
 use crate::frame::{DetectorState, DropEvent};
 use crate::spectrum::RawBands;
 
+/// Bande des basses suivie par le détecteur (spec § 6.2).
+const SUB_LO_HZ: f32 = 30.0;
+const SUB_HI_HZ: f32 = 150.0;
 const TAU_B_S: f32 = 0.25;
 const TAU_B_M: f32 = 2.0;
 const TAU_E_S: f32 = 0.5;
@@ -17,6 +20,10 @@ const B_REF_PERCENTILE: f32 = 0.75;
 /// `B_ref` est échantillonné et recalculé tous les N sauts.
 const B_REF_EVERY_HOPS: u32 = 10;
 const BREAKDOWN_FRACTION: f32 = 0.45;
+/// Pendant l'armement, l'énergie courte doit rester à moins de 10 dB de l'énergie longue.
+const BREAKDOWN_MIN_ENERGY: f32 = 0.1;
+/// Durée maximale d'effondrement d'énergie tolérée pendant un Breakdown.
+const BREAKDOWN_MAX_GAP_S: f32 = 1.0;
 const BREAKDOWN_MIN_S: f32 = 2.0;
 const BREAKDOWN_TIMEOUT_S: f32 = 30.0;
 const ENERGY_RATIO: f32 = 1.4;
@@ -42,6 +49,8 @@ pub struct DropDetector {
     /// Sauts passés dans l'état courant (en Normal : sauts consécutifs en condition de Breakdown).
     counter: u32,
     silent_hops: u32,
+    /// Sauts consécutifs d'énergie effondrée pendant un Breakdown.
+    gap_hops: u32,
     silent_now: bool,
     /// Après un abandon de Breakdown : pas de réarmement avant le retour des basses.
     rearm_blocked: bool,
@@ -71,6 +80,7 @@ impl DropDetector {
             state: DetectorState::WarmUp,
             counter: 0,
             silent_hops: 0,
+            gap_hops: 0,
             silent_now: false,
             rearm_blocked: false,
             b_s: 0.0,
@@ -105,6 +115,7 @@ impl DropDetector {
     fn enter(&mut self, state: DetectorState) {
         self.state = state;
         self.counter = 0;
+        self.gap_hops = 0;
     }
 
     /// Changement de morceau signalé par le lecteur : retour en WarmUp, historiques remis à zéro.
@@ -163,7 +174,9 @@ impl DropDetector {
                 if !low {
                     self.rearm_blocked = false;
                 }
-                if low && !self.rearm_blocked && self.share >= MIN_BASS_SHARE {
+                // Un breakdown musical garde de l'énergie ; une pause quasi muette n'en est pas un.
+                let sounding = self.e_s >= BREAKDOWN_MIN_ENERGY * self.e_l;
+                if low && sounding && !self.rearm_blocked && self.share >= MIN_BASS_SHARE {
                     if self.counter >= self.hops(BREAKDOWN_MIN_S) {
                         self.enter(DetectorState::Breakdown);
                     }
@@ -184,6 +197,17 @@ impl DropDetector {
                 } else if self.counter >= self.hops(BREAKDOWN_TIMEOUT_S) {
                     self.rearm_blocked = true;
                     self.enter(DetectorState::Normal);
+                } else {
+                    // Un trou de plus d'une seconde (pause de parole) désarme ;
+                    // un silence d'une mesure avant le drop reste toléré.
+                    if self.e_s < BREAKDOWN_MIN_ENERGY * self.e_l {
+                        self.gap_hops += 1;
+                    } else {
+                        self.gap_hops = 0;
+                    }
+                    if self.gap_hops > self.hops(BREAKDOWN_MAX_GAP_S) {
+                        self.enter(DetectorState::Normal);
+                    }
                 }
             }
             DetectorState::Cooldown => {
@@ -200,7 +224,7 @@ impl DropDetector {
     }
 
     fn update_history(&mut self, raw: &RawBands, layout: &BandLayout) {
-        let bass: f32 = raw.energies[layout.indices_between(30.0, 150.0)]
+        let bass: f32 = raw.energies[layout.indices_between(SUB_LO_HZ, SUB_HI_HZ)]
             .iter()
             .sum();
         let total: f32 = raw.energies.iter().sum();
