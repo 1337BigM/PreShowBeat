@@ -119,9 +119,18 @@ async function init(): Promise<void> {
   startLive();
 }
 
-sourceSel.addEventListener("change", () => {
-  api.selectSource(sourceSel.value).catch(report);
-});
+/** La liste suit la source réellement capturée (seul le dernier choix est appliqué). */
+function syncSource(snap: api.Snapshot): void {
+  if (snap.source && [...sourceSel.options].some((o) => o.value === snap.source)) {
+    sourceSel.value = snap.source;
+  }
+}
+
+function select(id: string): void {
+  api.selectSource(id).then(syncSource).catch(report);
+}
+
+sourceSel.addEventListener("change", () => select(sourceSel.value));
 
 $("#refresh").addEventListener("click", () => {
   refreshSources(sourceSel.value || null).catch(report);
@@ -156,8 +165,8 @@ toggleBtn.addEventListener("click", () => {
     notify("Choisissez d'abord une source audio.");
     return;
   }
-  const action = active ? api.stopCapture() : api.selectSource(sourceSel.value);
-  action.catch(report);
+  if (active) api.stopCapture().catch(report);
+  else select(sourceSel.value);
 });
 
 $("#quit").addEventListener("click", () => {

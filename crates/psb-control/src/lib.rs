@@ -4,7 +4,9 @@
 mod controller;
 mod persist;
 mod platform;
+mod worker;
 
 pub use controller::*;
 pub use persist::*;
 pub use platform::*;
+pub use worker::*;

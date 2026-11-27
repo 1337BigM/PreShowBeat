@@ -1,18 +1,19 @@
-//! Commandes appelées par l'UI (`invoke`). Le travail bloquant (capture, arrêt du moteur)
-//! passe par `spawn_blocking` ; les erreurs sont rendues en texte, sans chemin.
+//! Commandes appelées par l'UI (`invoke`). Elles passent toutes par le fil de commandes du
+//! contrôleur (ordre d'arrivée, dernier changement de source seul appliqué) ; les erreurs
+//! sont rendues en texte, sans chemin.
 
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 use psb_audio::SourceId;
-use psb_control::{Controller, Snapshot, SourceView};
+use psb_control::{ControllerWorker, Snapshot, SourceView};
 use psb_core::{Settings, SettingsPatch};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-pub type SharedController = Arc<Mutex<Option<Controller>>>;
-
 pub struct AppState {
-    pub controller: SharedController,
+    /// `None` si le serveur n'a pas pu démarrer.
+    pub worker: Option<Arc<ControllerWorker>>,
     /// Erreur fatale au démarrage (aucun port libre…), affichée par l'UI.
     pub startup_error: Option<String>,
     /// Dernière notification, pour l'UI qui se connecte après coup.
@@ -26,31 +27,26 @@ pub struct UiState {
     last_notice: Option<String>,
 }
 
-async fn with_controller<T, F>(state: &AppState, f: F) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce(&mut Controller) -> Result<T, String> + Send + 'static,
-{
-    let ctl = state.controller.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = ctl
-            .lock()
-            .map_err(|_| "état de l'application bloqué".to_string())?;
-        let c = guard
-            .as_mut()
-            .ok_or_else(|| "application non démarrée".to_string())?;
-        f(c)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+fn worker(state: &AppState) -> Result<&ControllerWorker, String> {
+    state
+        .worker
+        .as_deref()
+        .ok_or_else(|| "application non démarrée".to_string())
+}
+
+/// Attend le résultat d'une commande sans bloquer le runtime asynchrone.
+async fn wait<T: Send + 'static>(rx: Receiver<T>) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "application en cours d'arrêt".to_string())
 }
 
 #[tauri::command]
 pub async fn get_state(state: State<'_, AppState>) -> Result<UiState, String> {
-    let snapshot = if state.startup_error.is_some() {
-        None
-    } else {
-        Some(with_controller(&state, |c| Ok(c.snapshot())).await?)
+    let snapshot = match &state.worker {
+        Some(w) => Some(wait(w.call(|c| c.snapshot())).await?),
+        None => None,
     };
     Ok(UiState {
         snapshot,
@@ -61,26 +57,22 @@ pub async fn get_state(state: State<'_, AppState>) -> Result<UiState, String> {
 
 #[tauri::command]
 pub async fn list_sources(state: State<'_, AppState>) -> Result<Vec<SourceView>, String> {
-    with_controller(&state, |c| c.list_sources().map_err(|e| e.to_string())).await
+    wait(worker(&state)?.call(|c| c.list_sources()))
+        .await?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn select_source(state: State<'_, AppState>, source: String) -> Result<Snapshot, String> {
-    with_controller(&state, move |c| {
-        c.select_source(SourceId::parse(&source))
-            .map_err(|e| e.to_string())?;
-        Ok(c.snapshot())
-    })
-    .await
+    wait(worker(&state)?.select_source(SourceId::parse(&source)))
+        .await?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn stop_capture(state: State<'_, AppState>) -> Result<Snapshot, String> {
-    with_controller(&state, |c| {
-        c.stop_capture().map_err(|e| e.to_string())?;
-        Ok(c.snapshot())
-    })
-    .await
+    let rx = worker(&state)?.call(|c| c.stop_capture().map(|()| c.snapshot()));
+    wait(rx).await?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -88,7 +80,7 @@ pub async fn update_settings(
     state: State<'_, AppState>,
     patch: SettingsPatch,
 ) -> Result<Settings, String> {
-    with_controller(&state, move |c| Ok(c.update_settings(&patch))).await
+    wait(worker(&state)?.call(move |c| c.update_settings(&patch))).await
 }
 
 #[tauri::command]

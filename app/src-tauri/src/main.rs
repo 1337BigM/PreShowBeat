@@ -21,7 +21,9 @@ mod app {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use psb_control::{Controller, FileStore, Notice, Saver, WindowsPlatform, load};
+    use psb_control::{
+        Controller, ControllerWorker, FileStore, Notice, Saver, WindowsPlatform, load,
+    };
     use psb_server::ServerConfig;
     use tauri::{Emitter, Manager, RunEvent};
 
@@ -41,12 +43,11 @@ mod app {
         let dir = app.path().app_config_dir()?;
         let (persisted, outcome) = load(&FileStore::new(dir.clone()));
         let last_notice = Arc::new(Mutex::new(None));
-        let controller: commands::SharedController = Arc::new(Mutex::new(None));
         let config = ServerConfig {
             allowed_origins: WEBVIEW_ORIGINS.iter().map(|o| o.to_string()).collect(),
             ..ServerConfig::default()
         };
-        let startup_error = match tauri::async_runtime::block_on(psb_server::start(
+        let (worker, startup_error) = match tauri::async_runtime::block_on(psb_server::start(
             config,
             persisted.settings.clone(),
         )) {
@@ -60,7 +61,7 @@ mod app {
                     }
                     let _ = handle.emit(NOTICE_EVENT, text);
                 });
-                *controller.lock().expect("verrou du contrôleur") = Some(Controller::new(
+                let worker = ControllerWorker::spawn(Controller::new(
                     Arc::new(WindowsPlatform),
                     Arc::new(server),
                     persisted,
@@ -68,38 +69,29 @@ mod app {
                     Saver::spawn(Box::new(FileStore::new(dir)), SAVE_DELAY),
                     on_notice,
                 ));
-                // Relance de la dernière source sans retarder l'affichage de la fenêtre.
-                let ctl = controller.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    if let Ok(mut guard) = ctl.lock()
-                        && let Some(c) = guard.as_mut()
-                    {
-                        // Un échec est signalé par une notification.
-                        let _ = c.auto_start();
-                    }
-                });
-                None
+                // Relance de la dernière source, en tête du fil de commandes, sans retarder
+                // l'affichage de la fenêtre. Un échec de capture est notifié par le contrôleur.
+                drop(worker.call(|c| c.auto_start()));
+                (Some(Arc::new(worker)), None)
             }
-            Err(e) => Some(e.to_string()),
+            Err(e) => (None, Some(e.to_string())),
         };
         app.manage(AppState {
-            controller,
+            worker,
             startup_error,
             last_notice,
         });
         Ok(())
     }
 
-    /// Fermeture : capture arrêtée, réglages écrits, serveur arrêté.
+    /// Fermeture : commandes en cours terminées, capture arrêtée, réglages écrits, serveur
+    /// arrêté.
     fn shutdown(app: &tauri::AppHandle) {
         let state = app.state::<AppState>();
-        let taken = state.controller.lock().ok().and_then(|mut c| c.take());
-        if let Some(c) = taken {
-            let server = c.server();
-            let _ = c.shutdown();
-            if let Ok(server) = Arc::try_unwrap(server) {
-                tauri::async_runtime::block_on(server.shutdown());
-            }
+        if let Some((_, server)) = state.worker.as_ref().and_then(|w| w.shutdown())
+            && let Ok(server) = Arc::try_unwrap(server)
+        {
+            tauri::async_runtime::block_on(server.shutdown());
         }
     }
 

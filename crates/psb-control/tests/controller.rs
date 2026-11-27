@@ -16,8 +16,8 @@ use psb_audio::{
     AudioBackend, AudioError, CaptureFormat, CaptureStatus, MediaEvents, SourceId, SourceInfo,
 };
 use psb_control::{
-    Controller, LoadOutcome, MemoryStore, Notice, Persisted, Platform, Saver, startup_source,
-    visible_sources,
+    Controller, ControllerWorker, LoadOutcome, MemoryStore, Notice, Persisted, Platform, Saver,
+    startup_source, visible_sources,
 };
 use psb_core::{AnalysisPatch, Settings, SettingsPatch};
 use psb_server::protocol::CaptureState;
@@ -453,4 +453,56 @@ fn shutdown_stops_capture_and_flushes_settings() {
     let last = rig.store.last().unwrap();
     assert_eq!(last.settings, expected);
     assert_eq!(last.last_source, Some(a()));
+}
+
+fn intensity(v: f32) -> SettingsPatch {
+    SettingsPatch {
+        analysis: None,
+        visual: Some(psb_core::VisualPatch {
+            effect_intensity: Some(v),
+            ..Default::default()
+        }),
+    }
+}
+
+// Revue finale : commandes de l'UI concurrentes (clics et curseurs pendant un changement).
+#[test]
+fn queued_commands_keep_order_and_only_the_last_select_counts() {
+    let (rig, c) = rig(Box::new(|| Ok(verse(20.0))));
+    let worker = ControllerWorker::spawn(c);
+    let selects: Vec<_> = [a(), b(), a(), b()]
+        .into_iter()
+        .map(|id| worker.select_source(id))
+        .collect();
+    let patches: Vec<_> = (1..=10)
+        .map(|i| worker.call(move |c| c.update_settings(&intensity(i as f32 / 10.0))))
+        .collect();
+    for rx in selects {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    }
+    let last = patches
+        .into_iter()
+        .map(|rx| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+        .last()
+        .unwrap();
+    assert_eq!(last.visual.effect_intensity, 1.0);
+    let snap = worker.call(|c| c.snapshot()).recv().unwrap();
+    assert_eq!(
+        snap.settings.visual.effect_intensity, 1.0,
+        "ordre d'arrivée"
+    );
+    assert_eq!(snap.source.as_deref(), Some("B.exe"));
+    assert!(
+        rig.stops.lock().unwrap().len() <= 2,
+        "les changements de source périmés sont sautés"
+    );
+    assert!(wait_until(Duration::from_secs(1), || {
+        let st = rig.server.status();
+        st.capture == CaptureState::Running && st.source.as_deref() == Some("B")
+    }));
+    let (result, server) = worker.shutdown().expect("premier arrêt");
+    result.unwrap();
+    assert!(Arc::ptr_eq(&server, &rig.server));
+    assert!(worker.shutdown().is_none(), "second arrêt sans effet");
+    assert_eq!(rig.store.last().unwrap().last_source, Some(b()));
 }
