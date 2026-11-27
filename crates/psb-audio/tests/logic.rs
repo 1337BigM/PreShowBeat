@@ -1,7 +1,7 @@
 use psb_audio::{
     MediaEvent, MediaFollower, MediaSnapshot, ProcEntry, ReattachWatcher, SourceId, TrackTracker,
-    WatchEvent, find_target, media_session_matches, root_pid, select_media_session, silence_frames,
-    sources_from_sessions, supports_app_capture,
+    WatchEvent, find_target, find_targets, media_session_matches, root_pid, select_media_session,
+    silence_frames, sources_from_sessions, supports_app_capture,
 };
 
 fn p(pid: u32, parent: Option<u32>, exe: &str) -> ProcEntry {
@@ -247,4 +247,28 @@ fn switching_followed_app_is_not_a_track_change() {
     );
     // Retour sur Spotify : encore une nouvelle référence.
     assert_eq!(f.observe(&[session("Spotify", "Ascend", true)]), None);
+}
+
+#[test]
+fn two_root_instances_keep_the_current_pid() {
+    // Deux instances racines du même exe (deux profils Chrome) : l'ordre de la table
+    // varie d'un sondage à l'autre, le PID suivi ne doit pas changer.
+    let a = vec![
+        p(900, None, "explorer.exe"),
+        p(7000, Some(900), "chrome.exe"),
+        p(7100, Some(7000), "chrome.exe"),
+        p(5000, Some(900), "chrome.exe"),
+    ];
+    let mut b = a.clone();
+    b.reverse();
+    assert_eq!(find_targets(&a, "chrome.exe"), vec![5000, 7000]);
+    assert_eq!(find_targets(&b, "chrome.exe"), vec![5000, 7000]);
+    let mut w = ReattachWatcher::new("chrome.exe".into());
+    assert_eq!(w.poll(&a), WatchEvent::Found(5000));
+    assert_eq!(w.poll(&b), WatchEvent::Unchanged);
+    // L'instance suivie se ferme : bascule sur l'autre.
+    let without: Vec<ProcEntry> = a.iter().filter(|e| e.pid != 5000).cloned().collect();
+    assert_eq!(w.poll(&without), WatchEvent::Found(7000));
+    // Elle revient : on reste sur 7000.
+    assert_eq!(w.poll(&a), WatchEvent::Unchanged);
 }

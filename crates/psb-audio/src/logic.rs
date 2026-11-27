@@ -37,12 +37,22 @@ pub fn root_pid(procs: &[ProcEntry], pid: u32) -> u32 {
     cur.pid
 }
 
-/// PID racine d'un processus de cet exécutable.
-pub fn find_target(procs: &[ProcEntry], exe: &str) -> Option<u32> {
-    procs
+/// PID racines distincts des processus de cet exécutable, triés (ordre indépendant
+/// de celui de la table des processus).
+pub fn find_targets(procs: &[ProcEntry], exe: &str) -> Vec<u32> {
+    let mut roots: Vec<u32> = procs
         .iter()
-        .find(|p| p.exe.eq_ignore_ascii_case(exe))
+        .filter(|p| p.exe.eq_ignore_ascii_case(exe))
         .map(|p| root_pid(procs, p.pid))
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    roots
+}
+
+/// PID racine d'un processus de cet exécutable (le plus petit s'il y en a plusieurs).
+pub fn find_target(procs: &[ProcEntry], exe: &str) -> Option<u32> {
+    find_targets(procs, exe).first().copied()
 }
 
 /// Sources applications à partir des sessions audio `(pid, active)` de toutes les sorties :
@@ -232,12 +242,16 @@ impl ReattachWatcher {
     }
 
     pub fn poll(&mut self, procs: &[ProcEntry]) -> WatchEvent {
-        self.observe(find_target(procs, &self.exe))
+        self.observe(&find_targets(procs, &self.exe))
     }
 
-    /// Comme [`poll`](Self::poll), à partir d'un `find_target` déjà calculé (sondage
-    /// fait dans un autre thread).
-    pub fn observe(&mut self, target: Option<u32>) -> WatchEvent {
+    /// Comme [`poll`](Self::poll), à partir d'un `find_targets` déjà calculé (sondage
+    /// fait dans un autre thread). Le PID suivi est conservé tant qu'il reste candidat.
+    pub fn observe(&mut self, candidates: &[u32]) -> WatchEvent {
+        let target = match self.current {
+            Some(pid) if candidates.contains(&pid) => Some(pid),
+            _ => candidates.first().copied(),
+        };
         let first = !self.initialized;
         self.initialized = true;
         let event = match (self.current, target) {

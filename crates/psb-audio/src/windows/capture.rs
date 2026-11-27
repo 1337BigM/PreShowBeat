@@ -15,7 +15,7 @@ use wasapi::{
 
 use super::{ProcessTable, boost_thread, init_com, sessions, windows_build};
 use crate::logic::{
-    ReattachWatcher, WatchEvent, find_target, silence_frames, supports_app_capture,
+    ReattachWatcher, WatchEvent, find_targets, silence_frames, supports_app_capture,
 };
 use crate::types::{
     AudioBackend, AudioError, AudioSink, CaptureFormat, CaptureStatus, SourceId, SourceInfo,
@@ -138,9 +138,9 @@ fn fill_silence(since: &mut Instant, sink: &mut dyn AudioSink, zeros: &mut Vec<f
 }
 
 /// Sondage de la table des processus (coûteux) dans son propre thread, hors du thread
-/// temps réel : envoie `find_target` à chaque tour, s'arrête quand l'un des canaux se ferme.
+/// temps réel : envoie `find_targets` à chaque tour, s'arrête quand l'un des canaux se ferme.
 struct ProcessWatch {
-    targets: mpsc::Receiver<Option<u32>>,
+    targets: mpsc::Receiver<Vec<u32>>,
     stop: mpsc::Sender<()>,
     thread: JoinHandle<()>,
 }
@@ -155,7 +155,7 @@ impl ProcessWatch {
                 let mut procs = ProcessTable::new();
                 loop {
                     if targets_tx
-                        .send(find_target(&procs.snapshot(), &exe))
+                        .send(find_targets(&procs.snapshot(), &exe))
                         .is_err()
                     {
                         break;
@@ -177,7 +177,7 @@ impl ProcessWatch {
     }
 
     /// Dernier résultat de sondage reçu depuis l'appel précédent.
-    fn latest(&self) -> Option<Option<u32>> {
+    fn latest(&self) -> Option<Vec<u32>> {
         self.targets.try_iter().last()
     }
 
@@ -208,8 +208,8 @@ fn run_app(exe: String, watch: ProcessWatch, stop: Arc<AtomicBool>, mut sink: Bo
     let (mut bytes, mut buf, mut zeros) = (VecDeque::new(), Vec::new(), Vec::new());
     let mut last_data = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        if let Some(target) = watch.latest() {
-            match watcher.observe(target) {
+        if let Some(candidates) = watch.latest() {
+            match watcher.observe(&candidates) {
                 WatchEvent::Unchanged => {}
                 WatchEvent::Lost => {
                     if let Some(s) = stream.take() {
