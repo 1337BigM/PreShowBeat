@@ -25,6 +25,10 @@ pub fn text(n: &Notice) -> String {
         Notice::SettingsRecovered => {
             "Réglages illisibles : valeurs par défaut (ancien fichier mis de côté)".into()
         }
+        Notice::SettingsUnreadable => {
+            "Fichier de réglages inaccessible : valeurs par défaut, les changements ne seront pas enregistrés"
+                .into()
+        }
     }
 }
 
@@ -45,6 +49,7 @@ mod tests {
             },
             Notice::CaptureFailed("source introuvable : X.exe".into()),
             Notice::SettingsRecovered,
+            Notice::SettingsUnreadable,
         ];
         for n in &all {
             let t = text(n);
@@ -53,6 +58,7 @@ mod tests {
         }
         assert_eq!(text(&all[0]), "Analyse en retard : 4 blocs audio perdus");
         assert_eq!(text(&all[4]), "Morceau : Loop — Jerri");
+        assert!(text(&all[7]).contains("ne seront pas enregistrés"));
         let untitled = Notice::TrackChanged {
             title: "Loop".into(),
             artist: String::new(),

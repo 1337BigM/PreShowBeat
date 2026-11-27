@@ -48,8 +48,11 @@ pub enum LoadOutcome {
     /// Rien d'enregistré : valeurs par défaut.
     Fresh,
     Loaded,
-    /// Contenu illisible : valeurs par défaut (contenu mis de côté si possible).
+    /// Contenu invalide : valeurs par défaut, contenu mis de côté.
     Recovered,
+    /// Fichier présent mais impossible à lire : valeurs par défaut pour la session, sans
+    /// jamais écraser le fichier.
+    Unreadable,
 }
 
 /// Charge les réglages ; ne renvoie jamais d'erreur, l'app doit toujours démarrer.
@@ -59,6 +62,8 @@ pub fn load(store: &dyn SettingsStore) -> (Persisted, LoadOutcome) {
         Ok(Some(bytes)) => match serde_json::from_slice::<Persisted>(&bytes) {
             Ok(mut p) => {
                 p.settings = p.settings.validated();
+                // Contenu ramené au format courant : il sera réécrit sous ce numéro.
+                p.version = PERSIST_VERSION;
                 (p, LoadOutcome::Loaded)
             }
             Err(_) => {
@@ -66,7 +71,7 @@ pub fn load(store: &dyn SettingsStore) -> (Persisted, LoadOutcome) {
                 (Persisted::default(), LoadOutcome::Recovered)
             }
         },
-        Err(_) => (Persisted::default(), LoadOutcome::Recovered),
+        Err(_) => (Persisted::default(), LoadOutcome::Unreadable),
     }
 }
 

@@ -41,6 +41,8 @@ fn future_version_and_unknown_fields_are_tolerated() {
     let (p, outcome) = load(&MemoryStore::with(Some(json)));
     assert_eq!(outcome, LoadOutcome::Loaded);
     assert_eq!(p.settings.visual.secondary_color, "#010203");
+    // Réécrit au format courant : une future version ne le croira pas déjà migré.
+    assert_eq!(p.version, psb_control::PERSIST_VERSION);
     assert_eq!(
         p.last_source,
         Some(SourceId::App {
@@ -99,4 +101,27 @@ fn file_store_roundtrips_and_replaces_atomically() {
     std::fs::remove_dir_all(&dir).unwrap();
     // Le défaut des réglages reste celui de psb-core.
     assert_eq!(Persisted::default().settings, Settings::default());
+}
+
+/// Fichier présent mais impossible à lire (verrouillé par un antivirus, par exemple).
+struct LockedStore;
+
+impl SettingsStore for LockedStore {
+    fn load(&self) -> std::io::Result<Option<Vec<u8>>> {
+        Err(std::io::Error::other("fichier verrouillé"))
+    }
+    fn save(&self, _: &[u8]) -> std::io::Result<()> {
+        panic!("aucune écriture attendue")
+    }
+    fn backup_corrupt(&self) -> std::io::Result<()> {
+        panic!("rien à mettre de côté")
+    }
+}
+
+#[test]
+fn read_error_is_reported_as_unreadable() {
+    assert_eq!(
+        load(&LockedStore),
+        (Persisted::default(), LoadOutcome::Unreadable)
+    );
 }

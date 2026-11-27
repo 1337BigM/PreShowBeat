@@ -6,7 +6,7 @@ mod support;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,7 @@ use psb_control::{
     startup_source, visible_sources,
 };
 use psb_core::{AnalysisPatch, Settings, SettingsPatch};
+use psb_engine::EngineWarning;
 use psb_server::protocol::CaptureState;
 use psb_server::{Asset, MemoryAssets, ServerConfig, ServerHandle};
 use support::{Gen, SR};
@@ -175,7 +176,14 @@ fn rig_with(
         persisted,
         outcome,
         Saver::spawn(Box::new(store.clone()), save_delay),
-        Arc::new(move |n| sink.lock().unwrap().push(n)),
+        // Une discontinuité fait paniquer le thread d'analyse (seul moyen de simuler un
+        // moteur mort) ; aucun autre test n'en produit.
+        Arc::new(move |n| {
+            if matches!(n, Notice::Engine(EngineWarning::Discontinuities { .. })) {
+                panic!("thread d'analyse interrompu (simulation)");
+            }
+            sink.lock().unwrap().push(n)
+        }),
     );
     let rig = Rig {
         rt,
@@ -505,4 +513,58 @@ fn queued_commands_keep_order_and_only_the_last_select_counts() {
     assert!(Arc::ptr_eq(&server, &rig.server));
     assert!(worker.shutdown().is_none(), "second arrêt sans effet");
     assert_eq!(rig.store.last().unwrap().last_source, Some(b()));
+}
+
+// Revue finale : un moteur précédent mort ne bloque pas le changement de source.
+#[test]
+fn failed_stop_of_previous_engine_still_switches_source() {
+    let made = Arc::new(AtomicUsize::new(0));
+    let m = made.clone();
+    let (rig, mut c) = rig(Box::new(move || {
+        let b = verse(5.0);
+        Ok(if m.fetch_add(1, Ordering::SeqCst) == 0 {
+            b.then(1, CaptureStatus::Running)
+        } else {
+            b
+        })
+    }));
+    c.select_source(a()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    c.select_source(b()).unwrap();
+    assert!(wait_until(Duration::from_secs(1), || {
+        let st = rig.server.status();
+        st.capture == CaptureState::Running && st.source.as_deref() == Some("B")
+    }));
+    assert!(
+        rig.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| matches!(n, Notice::CaptureFailed(_)))
+    );
+}
+
+// Revue finale : un fichier de réglages présent mais illisible n'est jamais écrasé.
+#[test]
+fn unreadable_settings_are_never_overwritten() {
+    let (rig, mut c) = rig_with(
+        vec![system(), app("A.exe", true)],
+        true,
+        Box::new(|| Ok(verse(5.0))),
+        Persisted::default(),
+        LoadOutcome::Unreadable,
+        Duration::from_millis(10),
+    );
+    c.select_source(a()).unwrap();
+    c.update_settings(&SettingsPatch {
+        analysis: Some(AnalysisPatch {
+            smoothing: Some(0.9),
+            ..Default::default()
+        }),
+        visual: None,
+    });
+    assert_eq!(c.snapshot().settings.analysis.smoothing, 0.9, "appliqué");
+    c.shutdown().unwrap();
+    assert_eq!(rig.store.writes(), 0);
+    assert_eq!(*rig.notices.lock().unwrap(), [Notice::SettingsUnreadable]);
 }

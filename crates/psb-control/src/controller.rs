@@ -25,8 +25,10 @@ pub enum Notice {
         artist: String,
     },
     CaptureFailed(String),
-    /// Réglages illisibles au démarrage : valeurs par défaut.
+    /// Réglages invalides au démarrage : valeurs par défaut, ancien fichier mis de côté.
     SettingsRecovered,
+    /// Fichier de réglages inaccessible : valeurs par défaut, rien n'est enregistré.
+    SettingsUnreadable,
 }
 
 /// État de l'app pour l'UI.
@@ -58,6 +60,8 @@ pub struct Controller {
     server: Arc<ServerHandle>,
     persisted: Persisted,
     saver: Saver,
+    /// Faux si le fichier existant n'a pas pu être lu : il n'est alors jamais écrasé.
+    persist: bool,
     on_notice: NoticeSink,
     engine: Option<EngineHandle>,
     source: Option<(SourceId, String)>,
@@ -75,14 +79,17 @@ impl Controller {
         on_notice: NoticeSink,
     ) -> Self {
         server.publish_settings(&persisted.settings);
-        if outcome == LoadOutcome::Recovered {
-            on_notice(Notice::SettingsRecovered);
+        match outcome {
+            LoadOutcome::Recovered => on_notice(Notice::SettingsRecovered),
+            LoadOutcome::Unreadable => on_notice(Notice::SettingsUnreadable),
+            LoadOutcome::Fresh | LoadOutcome::Loaded => {}
         }
         Controller {
             platform,
             server,
             persisted,
             saver,
+            persist: outcome != LoadOutcome::Unreadable,
             on_notice,
             engine: None,
             source: None,
@@ -135,7 +142,10 @@ impl Controller {
     }
 
     pub fn select_source(&mut self, id: SourceId) -> Result<(), ControlError> {
-        self.stop_engine()?;
+        // Le moteur précédent est retiré même si son arrêt échoue : le changement continue.
+        if let Err(e) = self.stop_engine() {
+            (self.on_notice)(Notice::CaptureFailed(e.to_string()));
+        }
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let label = self.label_for(&id);
         // Avant le démarrage : les statuts émis ensuite par la capture font foi.
@@ -146,7 +156,7 @@ impl Controller {
                 self.engine = Some(engine);
                 self.source = Some((id.clone(), label));
                 self.persisted.last_source = Some(id);
-                self.saver.save(self.persisted.clone());
+                self.save();
                 Ok(())
             }
             Err(e) => {
@@ -172,8 +182,14 @@ impl Controller {
         }
         self.persisted.settings = next.clone();
         self.server.publish_settings(&next);
-        self.saver.save(self.persisted.clone());
+        self.save();
         next
+    }
+
+    fn save(&self) {
+        if self.persist {
+            self.saver.save(self.persisted.clone());
+        }
     }
 
     /// Arrête la capture et écrit les réglages en attente ; le serveur reste à l'appelant.
