@@ -16,21 +16,43 @@ canvas.height = H;
 const ctx = canvas.getContext("2d")!;
 
 const state = initialState();
-connect(
-  `ws://${location.host}/ws`,
-  {
-    onMessage: (msg) => applyMessage(state, msg),
-    onOpen: () => (state.connected = true),
-    onClose: () => (state.connected = false),
-  },
-  preview ? "preview" : "overlay",
-);
+let stop: (() => void) | null = null;
+let raf = 0;
 
-let last = performance.now();
-const loop = (now: number) => {
-  tick(state, Math.min(now - last, 100));
-  last = now;
-  draw(ctx, state, W, H);
-  requestAnimationFrame(loop);
-};
-requestAnimationFrame(loop);
+function start(): void {
+  stop ??= connect(
+    `ws://${location.host}/ws`,
+    {
+      onMessage: (msg) => applyMessage(state, msg),
+      onOpen: () => (state.connected = true),
+      onClose: () => (state.connected = false),
+    },
+    preview ? "preview" : "overlay",
+  );
+  let last = performance.now();
+  const loop = (now: number) => {
+    tick(state, Math.min(now - last, 100));
+    last = now;
+    draw(ctx, state, W, H);
+    raf = requestAnimationFrame(loop);
+  };
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(loop);
+}
+
+start();
+
+// Aperçu dans l'app : en pause quand la fenêtre est cachée (spec § 9). OBS n'est pas
+// concerné : il arrête lui-même une source invisible.
+if (preview) {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stop?.();
+      stop = null;
+      state.connected = false;
+      cancelAnimationFrame(raf);
+    } else {
+      start();
+    }
+  });
+}

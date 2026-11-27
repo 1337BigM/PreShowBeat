@@ -4,10 +4,61 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PreShowBeat</title>
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <h1>PreShowBeat</h1>
-    <pre id="state">…</pre>
+    <header>
+      <h1>PreShowBeat</h1>
+      <span id="capture" class="pill idle">Connexion…</span>
+    </header>
+
+    <main>
+      <section class="controls">
+        <h2>Source audio</h2>
+        <div class="row">
+          <select id="source" aria-label="Source audio"></select>
+          <button id="refresh" class="icon" title="Actualiser la liste">↻</button>
+        </div>
+        <div class="meter" aria-label="Niveau"><div id="level"></div></div>
+        <p id="win10" class="banner" hidden>Windows 10 : capture de tout le système uniquement.</p>
+
+        <h2>Analyse</h2>
+        <label>Sensibilité <input type="range" min="0" max="1" step="0.01" data-slider="sensitivity" /></label>
+        <label>Seuil de drop <input type="range" min="0" max="1" step="0.01" data-slider="drop_threshold" /></label>
+        <label>Lissage <input type="range" min="0" max="1" step="0.01" data-slider="smoothing" /></label>
+
+        <h2>Visuel</h2>
+        <div class="row">
+          <label class="color">Couleurs <input type="color" data-color="primary" /><input type="color" data-color="secondary" /></label>
+        </div>
+        <label>Intensité des effets <input type="range" min="0" max="1" step="0.01" data-slider="effect_intensity" /></label>
+      </section>
+
+      <section class="preview">
+        <h2>Aperçu</h2>
+        <div class="frame"><iframe id="preview" title="Aperçu de l'overlay"></iframe></div>
+        <div class="lights">
+          <span><i id="light-bass"></i>Basses</span>
+          <span><i id="light-beat"></i>Beat</span>
+          <span><i id="light-drop"></i>Drop</span>
+          <span class="state">État : <b id="state">—</b></span>
+        </div>
+
+        <h2>URL OBS</h2>
+        <div class="row">
+          <code id="url">—</code>
+          <button id="copy">Copier l'URL</button>
+        </div>
+        <p id="obs" class="muted">OBS non connecté</p>
+
+        <div class="row actions">
+          <button id="toggle">Lancer la capture</button>
+          <button id="quit" class="secondary">Quitter</button>
+        </div>
+      </section>
+    </main>
+
+    <footer id="notice" aria-live="polite"></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
