@@ -40,12 +40,19 @@ fn floor_db(k: f32) -> f32 {
 const RELATIVE_FLOOR_DB: f32 = 50.0;
 /// En dessous de ce niveau de crête, le saut est considéré muet.
 const MIN_LEVEL_DB: f32 = -100.0;
+/// k du beat de référence (sensibilité 0,5) : celui que les drops de référence valident.
+const K_REF: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BeatOut {
+    /// Beat affiché, réglé par le curseur « Sensibilité ».
     pub onset: bool,
     /// 1.0 à l'onset, puis décroissance vers 0.
     pub pulse: f32,
+    /// Beat de référence, indépendant de la sensibilité : seul utilisé pour confirmer un
+    /// drop (sinon monter la sensibilité ferait naître de faux drops).
+    pub onset_ref: bool,
+    pub pulse_ref: f32,
 }
 
 pub struct BeatDetector {
@@ -59,6 +66,8 @@ pub struct BeatDetector {
     refractory_hops: u32,
     since_onset: u32,
     pulse: f32,
+    since_ref: u32,
+    pulse_ref: f32,
     pulse_decay: f32,
     scratch: Vec<f32>,
 }
@@ -88,6 +97,8 @@ impl BeatDetector {
             refractory_hops: (REFRACTORY_S / hop_secs).ceil() as u32,
             since_onset: u32::MAX,
             pulse: 0.0,
+            since_ref: u32::MAX,
+            pulse_ref: 0.0,
             pulse_decay: (-hop_secs / PULSE_TAU_S).exp(),
             scratch: Vec::with_capacity(capacity),
         }
@@ -96,10 +107,14 @@ impl BeatDetector {
     /// Saut corrompu : l'impulsion décroît, rien n'est appris.
     pub fn skip(&mut self) -> BeatOut {
         self.since_onset = self.since_onset.saturating_add(1);
+        self.since_ref = self.since_ref.saturating_add(1);
         self.pulse *= self.pulse_decay;
+        self.pulse_ref *= self.pulse_decay;
         BeatOut {
             onset: false,
             pulse: self.pulse,
+            onset_ref: false,
+            pulse_ref: self.pulse_ref,
         }
     }
 
@@ -145,16 +160,9 @@ impl BeatDetector {
         self.scratch.sort_by(f32::total_cmp);
         let mad = median(&self.scratch);
 
-        self.since_onset = self.since_onset.saturating_add(1);
-        let onset = top > MIN_LEVEL_DB
-            && flux > med + k * mad + floor_db(k)
-            && self.since_onset >= self.refractory_hops;
-        if onset {
-            self.since_onset = 0;
-            self.pulse = 1.0;
-        } else {
-            self.pulse *= self.pulse_decay;
-        }
+        let audible = top > MIN_LEVEL_DB;
+        let onset = self.step(audible && flux > med + k * mad + floor_db(k), false);
+        let onset_ref = self.step(audible && flux > med + K_REF * mad + floor_db(K_REF), true);
 
         self.history.push_back(flux);
         if self.history.len() > self.capacity {
@@ -163,6 +171,26 @@ impl BeatDetector {
         BeatOut {
             onset,
             pulse: self.pulse,
+            onset_ref,
+            pulse_ref: self.pulse_ref,
         }
+    }
+
+    /// Période réfractaire et impulsion d'un des deux beats (affiché ou de référence).
+    fn step(&mut self, above: bool, reference: bool) -> bool {
+        let (since, pulse) = if reference {
+            (&mut self.since_ref, &mut self.pulse_ref)
+        } else {
+            (&mut self.since_onset, &mut self.pulse)
+        };
+        *since = since.saturating_add(1);
+        let onset = above && *since >= self.refractory_hops;
+        if onset {
+            *since = 0;
+            *pulse = 1.0;
+        } else {
+            *pulse *= self.pulse_decay;
+        }
+        onset
     }
 }

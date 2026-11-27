@@ -222,7 +222,8 @@ impl DropDetector {
         }
 
         self.update_history(raw, layout);
-        self.since_beat = if beat.onset {
+        // Beat de référence : la confirmation d'un drop ne dépend pas de la sensibilité.
+        self.since_beat = if beat.onset_ref {
             0
         } else {
             self.since_beat.saturating_add(1)
@@ -304,7 +305,7 @@ impl DropDetector {
                 peak_bass: bass,
             });
             p.hops += 1;
-            p.beat |= beat.onset || beat.pulse >= RECENT_BEAT_PULSE;
+            p.beat |= beat.onset_ref || beat.pulse_ref >= RECENT_BEAT_PULSE;
             p.peak_bass = p.peak_bass.max(bass);
             let p = *p;
             let strength = p.peak_bass * self.e_s / (ENERGY_RATIO * self.e_l);

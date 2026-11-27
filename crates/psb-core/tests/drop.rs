@@ -1,7 +1,7 @@
 mod support;
 
-use psb_core::DetectorState;
-use support::{Gen, SR, assert_one_drop_near, concat, drops, gain_db, run};
+use psb_core::{AnalysisSettings, DetectorState};
+use support::{Gen, SR, assert_one_drop_near, concat, drops, gain_db, mix, run, run_with};
 
 #[test]
 fn classic_edm_structure_gives_one_drop_at_return() {
@@ -274,4 +274,52 @@ fn rearm_in_cooldown_does_not_outlast_the_cooldown() {
     assert_eq!(d.len(), 2, "{d:?}");
     assert!((d[0] - 24.0).abs() <= 1.0, "{d:?}");
     assert!((d[1] - 38.0).abs() <= 1.0, "{d:?}");
+}
+
+/// Le curseur « Sensibilité » ne règle que les beats affichés : la confirmation d'un drop
+/// utilise un beat de référence fixe (revue J4 : faux drops sur « Loop » au-delà de 0,5).
+#[test]
+fn drops_do_not_depend_on_sensitivity() {
+    let g = Gen::new(SR);
+    let mut soft_drop = g.edm_drop(10.0);
+    gain_db(&mut soft_drop, -14.0);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(8.0),
+        soft_drop,
+        g.edm_breakdown(6.0),
+        g.edm_drop(8.0),
+    ]);
+    let at = |sensitivity: f32| {
+        drops(&run_with(
+            SR,
+            &x,
+            &[],
+            AnalysisSettings {
+                sensitivity,
+                ..Default::default()
+            },
+        ))
+    };
+    let reference = at(0.5);
+    for s in [0.0f32, 0.2, 0.8, 1.0] {
+        assert_eq!(at(s), reference, "sensibilité {s}");
+    }
+}
+
+#[test]
+fn reference_onset_ignores_k() {
+    let g = Gen::new(SR);
+    let mut kicks = g.kicks(128.0, 6.0, 0.6);
+    gain_db(&mut kicks, -18.0);
+    let x = mix(&[&kicks, &g.sine(55.0, 6.0, 0.3)]);
+    let refs = |k: f32| {
+        let mut spec = psb_core::SpectrumAnalyzer::new(SR);
+        let layout = spec.layout().clone();
+        let mut beat = psb_core::BeatDetector::new(psb_core::HOP as f32 / SR as f32);
+        let mut out = Vec::new();
+        spec.push(&x, |raw| out.push(beat.process(raw, &layout, k).onset_ref));
+        out
+    };
+    assert_eq!(refs(1.0), refs(3.0));
 }
