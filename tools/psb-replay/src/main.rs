@@ -1,4 +1,4 @@
-//! psb-replay : rejoue un WAV ou une trace `.psbtrace` dans psb-core et rapporte les drops.
+//! psb-replay : rejoue des WAV ou des traces `.psbtrace` dans psb-core et rapporte les drops.
 //! Outil de développement (ligne de commande), non distribué aux utilisateurs.
 
 mod reference;
@@ -10,27 +10,38 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use psb_core::{
-    AnalysisFrame, AnalysisSettings, Analyzer, TraceReader, TraceRecord, downmix_interleaved,
+    AnalysisFrame, AnalysisSettings, Analyzer, HOP, N_BANDS, TraceHeader, TraceReader, TraceRecord,
+    TraceWriter, downmix_interleaved,
 };
-use reference::{ReferenceTrack, Verdict};
+use reference::{ReferenceTrack, TrackReport, Verdict};
 
 #[derive(Parser)]
-#[command(about = "Rejoue un WAV ou une trace dans le cœur d'analyse PreShowBeat")]
+#[command(about = "Rejoue des WAV ou des traces dans le cœur d'analyse PreShowBeat")]
 struct Args {
-    /// Fichier WAV ou trace .psbtrace
-    input: PathBuf,
+    /// Fichiers WAV ou traces .psbtrace
+    #[arg(required = true)]
+    inputs: Vec<PathBuf>,
     #[arg(long)]
     sensitivity: Option<f32>,
     #[arg(long)]
     drop_threshold: Option<f32>,
     #[arg(long)]
     smoothing: Option<f32>,
-    /// Écrit les trames en CSV
+    /// Écrit les trames en CSV (une seule entrée)
     #[arg(long)]
     csv: Option<PathBuf>,
-    /// Compare aux drops attendus (trace uniquement)
+    /// Compare aux drops attendus (traces uniquement)
     #[arg(long)]
     expect: Option<PathBuf>,
+    /// Convertit l'unique WAV d'entrée en trace
+    #[arg(long)]
+    write_trace: Option<PathBuf>,
+    /// Avec --write-trace : marque le début du morceau, au format "Titre|Artiste"
+    #[arg(long, requires = "write_trace")]
+    track: Option<String>,
+    /// Balaye les réglages (exige --expect) et indique la meilleure combinaison
+    #[arg(long, requires = "expect")]
+    sweep: bool,
 }
 
 /// Début d'un morceau dans une trace.
@@ -57,7 +68,14 @@ fn is_trace(path: &Path) -> std::io::Result<bool> {
     Ok(n == 4 && &magic == b"PSBT")
 }
 
-fn run_wav(path: &Path, settings: AnalysisSettings) -> Result<Vec<AnalysisFrame>, String> {
+/// Nom de fichier seul (jamais de chemin complet à l'écran).
+fn short(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "?".into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// WAV → (fréquence, échantillons mono).
+fn load_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {
     let mut reader = hound::WavReader::open(path).map_err(|e| e.to_string())?;
     let spec = reader.spec();
     let interleaved: Vec<f32> = match spec.sample_format {
@@ -73,7 +91,12 @@ fn run_wav(path: &Path, settings: AnalysisSettings) -> Result<Vec<AnalysisFrame>
     .map_err(|e| e.to_string())?;
     let mut mono = Vec::with_capacity(interleaved.len() / spec.channels.max(1) as usize);
     downmix_interleaved(&interleaved, spec.channels, &mut mono);
-    let mut a = Analyzer::new(spec.sample_rate, settings);
+    Ok((spec.sample_rate, mono))
+}
+
+fn run_wav(path: &Path, settings: AnalysisSettings) -> Result<Vec<AnalysisFrame>, String> {
+    let (sample_rate, mono) = load_wav(path)?;
+    let mut a = Analyzer::new(sample_rate, settings);
     let mut frames = Vec::new();
     a.push_samples(&mono, |_, f| frames.push(f.clone()));
     Ok(frames)
@@ -107,6 +130,48 @@ fn run_trace(
     Ok((frames, segments))
 }
 
+/// WAV → trace équivalente ; `track` = (titre, artiste) inséré à t = 0.
+fn write_trace(
+    wav: &Path,
+    out: &Path,
+    track: Option<(&str, &str)>,
+    settings: AnalysisSettings,
+) -> Result<usize, String> {
+    let (sample_rate, mono) = load_wav(wav)?;
+    let file = BufWriter::new(File::create(out).map_err(|e| e.to_string())?);
+    let header = TraceHeader {
+        sample_rate,
+        hop: HOP as u32,
+        n_bands: N_BANDS as u16,
+    };
+    let mut w = TraceWriter::new(file, &header).map_err(|e| e.to_string())?;
+    if let Some((title, artist)) = track {
+        w.write(&TraceRecord::TrackChanged {
+            title: title.into(),
+            artist: artist.into(),
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    let mut a = Analyzer::new(sample_rate, settings);
+    let mut hops = 0usize;
+    let mut err = None;
+    a.push_samples(&mono, |raw, _| {
+        if err.is_none() {
+            match w.write(&TraceRecord::Hop(raw.clone())) {
+                Ok(()) => hops += 1,
+                Err(e) => err = Some(e.to_string()),
+            }
+        }
+    });
+    if let Some(e) = err {
+        return Err(e);
+    }
+    w.finish()
+        .and_then(|mut f| f.flush())
+        .map_err(|e| e.to_string())?;
+    Ok(hops)
+}
+
 fn write_csv(path: &Path, frames: &[AnalysisFrame]) -> std::io::Result<()> {
     let mut w = BufWriter::new(File::create(path)?);
     writeln!(w, "t_ms,bass,mid,high,energy,beat,state,drop_intensity")?;
@@ -125,31 +190,49 @@ fn write_csv(path: &Path, frames: &[AnalysisFrame]) -> std::io::Result<()> {
     w.flush()
 }
 
-/// Évalue chaque morceau de la trace ; renvoie vrai si tout est conforme
-/// et qu'au moins un morceau de référence a été évalué.
+/// Pour chaque morceau de la trace : référence trouvée (ou non), libellé, évaluation.
+fn evaluate_segments<'a>(
+    refs: &'a [ReferenceTrack],
+    frames: &[AnalysisFrame],
+    segments: &[Segment],
+) -> Vec<(Option<&'a ReferenceTrack>, String, TrackReport)> {
+    segments
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let end_ms = segments.get(i + 1).map_or(u64::MAX, |s| s.start_ms);
+            let detected: Vec<f32> = frames
+                .iter()
+                .filter_map(|f| f.drop.map(|d| d.t_ms))
+                .filter(|&t| t >= seg.start_ms && t < end_ms)
+                .map(|t| (t - seg.start_ms) as f32 / 1000.0)
+                .collect();
+            let track = reference::find_track(refs, &seg.title, &seg.artist);
+            let report = match track {
+                Some(t) => reference::evaluate(t, &detected),
+                None => TrackReport {
+                    verdicts: Vec::new(),
+                    unexpected_s: Vec::new(),
+                },
+            };
+            (track, format!("« {} » — {}", seg.title, seg.artist), report)
+        })
+        .collect()
+}
+
+/// Affiche l'évaluation ; renvoie (conforme, nombre de morceaux évalués).
 fn report_expectations(
     refs: &[ReferenceTrack],
     frames: &[AnalysisFrame],
     segments: &[Segment],
-) -> bool {
+) -> (bool, usize) {
     let mut ok = true;
     let mut evaluated = 0usize;
-    for (i, seg) in segments.iter().enumerate() {
-        let end_ms = segments.get(i + 1).map_or(u64::MAX, |s| s.start_ms);
-        let Some(track) = reference::find_track(refs, &seg.title, &seg.artist) else {
-            println!(
-                "\n« {} » — {} : morceau sans référence",
-                seg.title, seg.artist
-            );
+    for (track, label, r) in evaluate_segments(refs, frames, segments) {
+        let Some(track) = track else {
+            println!("\n{label} : morceau sans référence");
             continue;
         };
-        let detected: Vec<f32> = frames
-            .iter()
-            .filter_map(|f| f.drop.map(|d| d.t_ms))
-            .filter(|&t| t >= seg.start_ms && t < end_ms)
-            .map(|t| (t - seg.start_ms) as f32 / 1000.0)
-            .collect();
-        let r = reference::evaluate(track, &detected);
         println!("\n« {} » — {}", track.title, track.artist);
         for v in &r.verdicts {
             match v {
@@ -175,11 +258,101 @@ fn report_expectations(
         ok &= r.passed();
         evaluated += 1;
     }
-    if evaluated == 0 {
-        println!("\nÉCHEC : aucun morceau de référence évalué dans cette trace");
-        return false;
+    (ok, evaluated)
+}
+
+/// Bilan d'une combinaison de réglages sur toutes les traces.
+#[derive(Default, Clone, Copy)]
+struct Tally {
+    majors_found: usize,
+    majors: usize,
+    optionals_found: usize,
+    optionals: usize,
+    unexpected: usize,
+}
+
+fn tally(
+    refs: &[ReferenceTrack],
+    inputs: &[PathBuf],
+    settings: AnalysisSettings,
+) -> Result<Tally, String> {
+    let mut t = Tally::default();
+    for input in inputs {
+        let (frames, segments) = run_trace(input, settings)?;
+        for (track, _, report) in evaluate_segments(refs, &frames, &segments) {
+            let Some(track) = track else { continue };
+            for (expected, verdict) in track.drops.iter().zip(&report.verdicts) {
+                let found = matches!(verdict, Verdict::Ok { .. }) as usize;
+                if expected.optional {
+                    t.optionals += 1;
+                    t.optionals_found += found;
+                } else {
+                    t.majors += 1;
+                    t.majors_found += found;
+                }
+            }
+            t.unexpected += report.unexpected_s.len();
+        }
     }
-    ok
+    Ok(t)
+}
+
+/// Balaye drop_threshold ∈ {0.0 … 1.0} × sensitivity ∈ {0.3, 0.5, 0.7}.
+/// Rang : moins d'inattendus, puis plus de majeurs, puis plus d'optionnels,
+/// puis la combinaison la plus proche des réglages par défaut.
+fn sweep(refs: &[ReferenceTrack], inputs: &[PathBuf], smoothing: f32) -> Result<(), String> {
+    let defaults = AnalysisSettings::default();
+    let mut best: Option<(Tally, f32, f32, f32)> = None;
+    for step in 0..=10 {
+        let dt = step as f32 / 10.0;
+        for sens in [0.3f32, 0.5, 0.7] {
+            let settings = AnalysisSettings {
+                sensitivity: sens,
+                drop_threshold: dt,
+                smoothing,
+            };
+            let t = tally(refs, inputs, settings)?;
+            println!(
+                "dt={dt:.1} sens={sens:.1}  majeurs {}/{}  inattendus {}  optionnels {}/{}",
+                t.majors_found, t.majors, t.unexpected, t.optionals_found, t.optionals
+            );
+            let distance =
+                (dt - defaults.drop_threshold).abs() + (sens - defaults.sensitivity).abs();
+            let better = match &best {
+                None => true,
+                Some((b, _, _, bd)) => (
+                    std::cmp::Reverse(t.unexpected),
+                    t.majors_found,
+                    t.optionals_found,
+                )
+                    .cmp(&(
+                        std::cmp::Reverse(b.unexpected),
+                        b.majors_found,
+                        b.optionals_found,
+                    ))
+                    .then(bd.total_cmp(&distance))
+                    .is_gt(),
+            };
+            if better {
+                best = Some((t, dt, sens, distance));
+            }
+        }
+    }
+    if let Some((_, dt, sens, _)) = best {
+        println!("meilleure : dt={dt:.1} sens={sens:.1}");
+    }
+    Ok(())
+}
+
+fn load_refs(path: &Path) -> Result<Vec<ReferenceTrack>, String> {
+    std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| reference::parse_reference(&t))
+}
+
+fn usage(msg: &str) -> ExitCode {
+    eprintln!("{msg}");
+    ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
@@ -190,57 +363,87 @@ fn main() -> ExitCode {
         drop_threshold: args.drop_threshold.unwrap_or(d.drop_threshold),
         smoothing: args.smoothing.unwrap_or(d.smoothing),
     };
-    let trace = match is_trace(&args.input) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("impossible de lire {} : {e}", args.input.display());
-            return ExitCode::from(2);
+    let mut kinds = Vec::with_capacity(args.inputs.len());
+    for input in &args.inputs {
+        match is_trace(input) {
+            Ok(t) => kinds.push(t),
+            Err(e) => return usage(&format!("impossible de lire {} : {e}", short(input))),
         }
-    };
-    if args.expect.is_some() && !trace {
-        eprintln!(
-            "--expect nécessite une trace (.psbtrace) : un WAV ne contient pas de changement de morceau"
-        );
-        return ExitCode::from(2);
     }
-    let result = if trace {
-        run_trace(&args.input, settings)
-    } else {
-        run_wav(&args.input, settings).map(|f| (f, Vec::new()))
-    };
-    let (frames, segments) = match result {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("erreur : {e}");
-            return ExitCode::from(2);
-        }
-    };
 
-    for f in &frames {
-        if let Some(d) = f.drop {
-            println!("drop  t={}  intensity={:.2}", fmt_time(d.t_ms), d.intensity);
+    if let Some(out) = &args.write_trace {
+        if args.inputs.len() != 1 || kinds[0] {
+            return usage("--write-trace attend exactement un fichier WAV en entrée");
         }
-    }
-    if let Some(csv) = &args.csv
-        && let Err(e) = write_csv(csv, &frames)
-    {
-        eprintln!("écriture CSV impossible : {e}");
-        return ExitCode::from(2);
-    }
-    if let Some(path) = &args.expect {
-        let refs = match std::fs::read_to_string(path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| reference::parse_reference(&t))
-        {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("fichier d'attentes invalide : {e}");
-                return ExitCode::from(2);
-            }
+        let track = match args.track.as_deref().map(|t| t.split_once('|')) {
+            None => None,
+            Some(Some((title, artist))) => Some((title.trim(), artist.trim())),
+            Some(None) => return usage("--track attend le format \"Titre|Artiste\""),
         };
-        if !report_expectations(&refs, &frames, &segments) {
-            return ExitCode::from(1);
+        return match write_trace(&args.inputs[0], out, track, settings) {
+            Ok(hops) => {
+                println!("trace écrite : {} ({hops} sauts)", short(out));
+                ExitCode::SUCCESS
+            }
+            Err(e) => usage(&format!("erreur : {e}")),
+        };
+    }
+    if args.expect.is_some() && kinds.iter().any(|t| !t) {
+        return usage(
+            "--expect nécessite des traces (.psbtrace) : un WAV ne contient pas de changement de morceau",
+        );
+    }
+    if args.csv.is_some() && args.inputs.len() != 1 {
+        return usage("--csv attend une seule entrée");
+    }
+    let refs = match args.expect.as_deref().map(load_refs).transpose() {
+        Ok(r) => r,
+        Err(e) => return usage(&format!("fichier d'attentes invalide : {e}")),
+    };
+    if args.sweep {
+        return match sweep(&refs.unwrap_or_default(), &args.inputs, settings.smoothing) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => usage(&format!("erreur : {e}")),
+        };
+    }
+
+    let mut ok = true;
+    let mut evaluated = 0usize;
+    for (input, &trace) in args.inputs.iter().zip(&kinds) {
+        if args.inputs.len() > 1 {
+            println!("\n== {} ==", short(input));
         }
+        let result = if trace {
+            run_trace(input, settings)
+        } else {
+            run_wav(input, settings).map(|f| (f, Vec::new()))
+        };
+        let (frames, segments) = match result {
+            Ok(r) => r,
+            Err(e) => return usage(&format!("erreur ({}) : {e}", short(input))),
+        };
+        for f in &frames {
+            if let Some(d) = f.drop {
+                println!("drop  t={}  intensity={:.2}", fmt_time(d.t_ms), d.intensity);
+            }
+        }
+        if let Some(csv) = &args.csv
+            && let Err(e) = write_csv(csv, &frames)
+        {
+            return usage(&format!("écriture CSV impossible : {e}"));
+        }
+        if let Some(refs) = &refs {
+            let (o, n) = report_expectations(refs, &frames, &segments);
+            ok &= o;
+            evaluated += n;
+        }
+    }
+    if refs.is_some() && evaluated == 0 {
+        println!("\nÉCHEC : aucun morceau de référence évalué dans cette trace");
+        return ExitCode::from(1);
+    }
+    if !ok {
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }

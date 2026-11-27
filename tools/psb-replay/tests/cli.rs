@@ -139,3 +139,114 @@ fn expect_requires_a_trace() {
     let (code, text) = replay(&[path.to_str().unwrap(), "--expect", &reference_file()]);
     assert_eq!(code, 2, "{text}");
 }
+
+fn write_wav(name: &str, mono: &[f32]) -> PathBuf {
+    let path = temp_path(name);
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: SR,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    for &s in mono {
+        w.write_sample(s).unwrap();
+    }
+    w.finalize().unwrap();
+    path
+}
+
+fn drop_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.starts_with("drop"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn write_trace_from_wav_replays_identically() {
+    let wav = write_wav("wt.wav", &Gen::new(SR).classic());
+    let out = temp_path("wt.psbtrace");
+    let (code, text) = replay(&[
+        wav.to_str().unwrap(),
+        "--write-trace",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{text}");
+    let (_, from_wav) = replay(&[wav.to_str().unwrap()]);
+    let (code, from_trace) = replay(&[out.to_str().unwrap()]);
+    assert_eq!(code, 0, "{from_trace}");
+    assert!(!drop_lines(&from_wav).is_empty());
+    assert_eq!(drop_lines(&from_wav), drop_lines(&from_trace));
+}
+
+#[test]
+fn write_trace_can_mark_the_track_start() {
+    let g = Gen::new(SR);
+    let wav = write_wav(
+        "loop.wav",
+        &concat(vec![
+            g.edm_verse(31.0),
+            g.edm_breakdown(8.0),
+            g.edm_drop(10.0),
+        ]),
+    );
+    let out = temp_path("loop-marked.psbtrace");
+    let (code, text) = replay(&[
+        wav.to_str().unwrap(),
+        "--write-trace",
+        out.to_str().unwrap(),
+        "--track",
+        "Loop|Jerri",
+    ]);
+    assert_eq!(code, 0, "{text}");
+    let (code, text) = replay(&[out.to_str().unwrap(), "--expect", &reference_file()]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("OK"), "{text}");
+}
+
+#[test]
+fn sweep_reports_every_combination_and_a_best() {
+    let g = Gen::new(SR);
+    let loop_trace = write_trace(
+        "sweep-loop.psbtrace",
+        "Loop",
+        "Jerri",
+        &concat(vec![
+            g.edm_verse(31.0),
+            g.edm_breakdown(8.0),
+            g.edm_drop(10.0),
+        ]),
+    );
+    let am_trace = write_trace(
+        "sweep-3am.psbtrace",
+        "3am",
+        "Laszewo",
+        &concat(vec![
+            g.edm_verse(21.0),
+            g.edm_breakdown(8.0),
+            g.edm_drop(10.0),
+        ]),
+    );
+    let (code, text) = replay(&[
+        loop_trace.to_str().unwrap(),
+        am_trace.to_str().unwrap(),
+        "--expect",
+        &reference_file(),
+        "--sweep",
+    ]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("dt=")).count(),
+        33,
+        "{text}"
+    );
+    assert!(text.contains("majeurs 2/2"), "{text}");
+    assert!(text.lines().any(|l| l.starts_with("meilleure :")), "{text}");
+}
+
+#[test]
+fn sweep_requires_expectations() {
+    let wav = write_wav("tiny-sweep.wav", &Gen::new(SR).silence(0.2));
+    assert_eq!(replay(&[wav.to_str().unwrap(), "--sweep"]).0, 2);
+}
