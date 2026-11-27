@@ -16,12 +16,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Dépendances de l'overlay
+      - name: Dépendances front (overlay et UI)
         run: npm ci
       - name: Tests de l'overlay
         run: npm test -w overlay
       - name: Build de l'overlay (embarqué par psb-server)
         run: npm run build -w overlay
+      - name: Tests de l'UI de l'app
+        run: npm test -w app/ui
+      - name: Build de l'UI (embarquée par l'app Tauri)
+        run: npm run build -w app/ui
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
