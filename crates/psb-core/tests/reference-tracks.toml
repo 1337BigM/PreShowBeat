@@ -1,0 +1,24 @@
+# Morceaux de référence de l'auteur (spec § 12) : instants des drops, mesurés
+# depuis le début du morceau (événement TrackChanged). Tolérance ± 1,5 s.
+# Correspondance avec la trace : titre sans tenir compte de la casse, artiste
+# cherché dans la chaîne d'artistes publiée par le lecteur.
+
+[[track]]
+title = "Starly (Slowed)"
+artist = "LONOWN"
+drops = [ { at = "0:10", kind = "light", optional = true }, { at = "0:42", kind = "major" } ]
+
+[[track]]
+title = "Take Me (To The Moon)"
+artist = "Ian Asher"
+drops = [ { at = "0:24", kind = "major" } ]
+
+[[track]]
+title = "Loop"
+artist = "Jerri"
+drops = [ { at = "0:39", kind = "major" } ]
+
+[[track]]
+title = "3am"
+artist = "Laszewo"
+drops = [ { at = "0:29", kind = "major" } ]

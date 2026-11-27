@@ -1,0 +1,18 @@
+[package]
+name = "psb-replay"
+description = "Outil de dev : rejoue un WAV ou une trace dans psb-core et rapporte les drops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+hound = "3"
+psb-core = { path = "../../crates/psb-core" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+
+[dev-dependencies]
+hound = "3"
