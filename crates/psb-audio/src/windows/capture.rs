@@ -23,7 +23,7 @@ const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
 /// Attente maximale d'un paquet avant d'injecter du silence.
 const WAIT_MS: u32 = 50;
-/// Intervalle de sondage de la table des processus (ré-attache).
+/// Intervalle de sondage de la table des processus (ré-attache et nouvel essai).
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 fn os(e: impl std::fmt::Display) -> AudioError {
@@ -127,6 +127,14 @@ fn fill_silence(since: &mut Instant, sink: &mut dyn AudioSink, zeros: &mut Vec<f
     }
 }
 
+/// Signale `SourceLost` une seule fois jusqu'à la prochaine capture réussie.
+fn report_lost(sink: &mut dyn AudioSink, lost_reported: &mut bool) {
+    if !*lost_reported {
+        *lost_reported = true;
+        sink.on_status(CaptureStatus::SourceLost);
+    }
+}
+
 fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
     init_com();
     boost_thread();
@@ -134,6 +142,9 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
     let mut watcher = ReattachWatcher::new(exe.clone());
     let mut stream: Option<Stream> = None;
     let mut ever_found = false;
+    // `SourceLost` déjà signalé depuis la dernière capture réussie.
+    let mut lost_reported = false;
+    let mut open_failures = 0u32;
     let (mut bytes, mut buf, mut zeros) = (VecDeque::new(), Vec::new(), Vec::new());
     let mut last_watch = Instant::now() - WATCH_EVERY;
     let mut last_data = Instant::now();
@@ -146,8 +157,10 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
                     if let Some(s) = stream.take() {
                         s.stop();
                     }
-                    tracing::warn!("source perdue : {exe}");
-                    sink.on_status(CaptureStatus::SourceLost);
+                    if !lost_reported {
+                        tracing::warn!("source perdue : {exe}");
+                    }
+                    report_lost(sink.as_mut(), &mut lost_reported);
                 }
                 WatchEvent::Found(pid) => {
                     if let Some(s) = stream.take() {
@@ -162,8 +175,22 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
                                 CaptureStatus::Running
                             });
                             ever_found = true;
+                            lost_reported = false;
+                            open_failures = 0;
                         }
-                        Err(e) => tracing::warn!("capture de {exe} impossible : {e}"),
+                        Err(e) => {
+                            if open_failures == 0 {
+                                tracing::warn!("capture de {exe} impossible, nouvel essai : {e}");
+                            } else {
+                                tracing::debug!(
+                                    "capture de {exe} impossible ({open_failures}) : {e}"
+                                );
+                            }
+                            open_failures = open_failures.saturating_add(1);
+                            report_lost(sink.as_mut(), &mut lost_reported);
+                            // Un nouvel observateur redonnera `Found` au prochain sondage.
+                            watcher = ReattachWatcher::new(exe.clone());
+                        }
                     }
                 }
             }
