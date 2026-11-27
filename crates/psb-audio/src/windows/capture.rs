@@ -73,14 +73,17 @@ impl Stream {
         Stream::open(AudioClient::new_application_loopback_client(pid, true).map_err(os)?)
     }
 
-    fn for_output(device_id: Option<&str>) -> Result<Stream, AudioError> {
+    /// Flux de la sortie demandée (`None` = sortie par défaut) et identifiant du
+    /// périphérique réellement ouvert.
+    fn for_output(device_id: Option<&str>) -> Result<(Stream, String), AudioError> {
         let enumerator = DeviceEnumerator::new().map_err(os)?;
         let device = match device_id {
             None => enumerator.get_default_device(Direction::Render),
             Some(id) => enumerator.get_device(id),
         }
         .map_err(|e| AudioError::SourceNotFound(format!("sortie {device_id:?} : {e}")))?;
-        Stream::open(device.get_iaudioclient().map_err(os)?)
+        let id = device.get_id().map_err(os)?;
+        Ok((Stream::open(device.get_iaudioclient().map_err(os)?)?, id))
     }
 
     /// Lit les paquets disponibles ; `true` si des données ont été livrées.
@@ -137,27 +140,27 @@ fn fill_silence(since: &mut Instant, sink: &mut dyn AudioSink, zeros: &mut Vec<f
     }
 }
 
-/// Sondage de la table des processus (coûteux) dans son propre thread, hors du thread
-/// temps réel : envoie `find_targets` à chaque tour, s'arrête quand l'un des canaux se ferme.
-struct ProcessWatch {
-    targets: mpsc::Receiver<Vec<u32>>,
+/// Sondage périodique (table des processus, sortie par défaut) dans son propre thread,
+/// hors du thread temps réel : envoie le résultat de `probe` à chaque tour et s'arrête
+/// quand l'un des canaux se ferme.
+struct Poller<T> {
+    results: mpsc::Receiver<T>,
     stop: mpsc::Sender<()>,
     thread: JoinHandle<()>,
 }
 
-impl ProcessWatch {
-    fn spawn(exe: String) -> Result<ProcessWatch, AudioError> {
-        let (targets_tx, targets) = mpsc::channel();
+impl<T: Send + 'static> Poller<T> {
+    fn spawn(
+        name: &str,
+        mut probe: impl FnMut() -> T + Send + 'static,
+    ) -> Result<Poller<T>, AudioError> {
+        let (results_tx, results) = mpsc::channel();
         let (stop, stop_rx) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
-            .name("psb-watch".into())
+            .name(name.into())
             .spawn(move || {
-                let mut procs = ProcessTable::new();
                 loop {
-                    if targets_tx
-                        .send(find_targets(&procs.snapshot(), &exe))
-                        .is_err()
-                    {
+                    if results_tx.send(probe()).is_err() {
                         break;
                     }
                     if !matches!(
@@ -169,23 +172,43 @@ impl ProcessWatch {
                 }
             })
             .map_err(os)?;
-        Ok(ProcessWatch {
-            targets,
+        Ok(Poller {
+            results,
             stop,
             thread,
         })
     }
 
-    /// Dernier résultat de sondage reçu depuis l'appel précédent.
-    fn latest(&self) -> Option<Vec<u32>> {
-        self.targets.try_iter().last()
+    /// Dernier résultat reçu depuis l'appel précédent.
+    fn latest(&self) -> Option<T> {
+        self.results.try_iter().last()
     }
 
     fn join(self) {
         drop(self.stop);
-        drop(self.targets);
+        drop(self.results);
         let _ = self.thread.join();
     }
+}
+
+/// PID racines candidats de l'application cible.
+fn process_watch(exe: String) -> Result<Poller<Vec<u32>>, AudioError> {
+    let mut procs: Option<ProcessTable> = None;
+    Poller::spawn("psb-watch", move || {
+        let procs = procs.get_or_insert_with(ProcessTable::new);
+        find_targets(&procs.snapshot(), &exe)
+    })
+}
+
+/// Identifiant de la sortie par défaut (`None` si illisible).
+fn default_output_watch() -> Result<Poller<Option<String>>, AudioError> {
+    Poller::spawn("psb-default-out", || {
+        init_com();
+        DeviceEnumerator::new()
+            .and_then(|e| e.get_default_device(Direction::Render))
+            .and_then(|d| d.get_id())
+            .ok()
+    })
 }
 
 /// Signale `SourceLost` une seule fois jusqu'à la prochaine capture réussie.
@@ -196,7 +219,12 @@ fn report_lost(sink: &mut dyn AudioSink, lost_reported: &mut bool) {
     }
 }
 
-fn run_app(exe: String, watch: ProcessWatch, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
+fn run_app(
+    exe: String,
+    watch: Poller<Vec<u32>>,
+    stop: Arc<AtomicBool>,
+    mut sink: Box<dyn AudioSink>,
+) {
     init_com();
     boost_thread();
     let mut watcher = ReattachWatcher::new(exe.clone());
@@ -282,27 +310,85 @@ fn run_app(exe: String, watch: ProcessWatch, stop: Arc<AtomicBool>, mut sink: Bo
     watch.join();
 }
 
-fn run_output(mut stream: Stream, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
+/// Capture d'une sortie de rendu : nouvel essai chaque seconde si elle disparaît ;
+/// pour la sortie par défaut (`default_watch`), réouverture quand elle change.
+fn run_output(
+    device_id: Option<String>,
+    first: (Stream, String),
+    default_watch: Option<Poller<Option<String>>>,
+    stop: Arc<AtomicBool>,
+    mut sink: Box<dyn AudioSink>,
+) {
     boost_thread();
     sink.on_status(CaptureStatus::Running);
+    let (mut stream, mut opened) = (Some(first.0), first.1);
+    let mut lost_reported = false;
+    let mut open_failures = 0u32;
+    let mut retry_at = Instant::now();
     let (mut bytes, mut buf, mut zeros) = (VecDeque::new(), Vec::new(), Vec::new());
     let mut last_data = Instant::now();
+    let label = device_id.as_deref().unwrap_or("par défaut").to_string();
     while !stop.load(Ordering::Relaxed) {
-        match stream.pump(&mut bytes, sink.as_mut(), &mut buf) {
-            Ok(true) => last_data = Instant::now(),
-            Ok(false) => {}
-            Err(e) => {
-                tracing::warn!("sortie perdue : {e}");
-                sink.on_status(CaptureStatus::SourceLost);
-                break;
+        if let Some(Some(id)) = default_watch.as_ref().and_then(Poller::latest)
+            && id != opened
+            && let Some(s) = stream.take()
+        {
+            tracing::info!("sortie par défaut changée : réouverture");
+            s.stop();
+            retry_at = Instant::now();
+        }
+        if stream.is_none() && Instant::now() >= retry_at {
+            retry_at = Instant::now() + WATCH_EVERY;
+            match Stream::for_output(device_id.as_deref()) {
+                Ok((s, id)) => {
+                    stream = Some(s);
+                    opened = id;
+                    sink.on_status(CaptureStatus::Reattached);
+                    lost_reported = false;
+                    open_failures = 0;
+                }
+                Err(e) => {
+                    if open_failures == 0 {
+                        tracing::warn!("sortie {label} indisponible, nouvel essai : {e}");
+                    } else {
+                        tracing::debug!("sortie {label} indisponible ({open_failures}) : {e}");
+                    }
+                    open_failures = open_failures.saturating_add(1);
+                    report_lost(sink.as_mut(), &mut lost_reported);
+                }
             }
         }
-        if stream.event.wait_for_event(WAIT_MS).is_err() {
-            // Une sortie muette ne livre aucun paquet : silence synthétique (note J0).
-            fill_silence(&mut last_data, sink.as_mut(), &mut zeros);
+        match stream.as_mut() {
+            Some(s) => {
+                match s.pump(&mut bytes, sink.as_mut(), &mut buf) {
+                    Ok(true) => last_data = Instant::now(),
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!("sortie {label} perdue : {e}");
+                        report_lost(sink.as_mut(), &mut lost_reported);
+                        stream = None;
+                        retry_at = Instant::now() + WATCH_EVERY;
+                    }
+                }
+                // Une sortie muette ne livre aucun paquet : silence synthétique (note J0).
+                if let Some(s) = &stream
+                    && s.event.wait_for_event(WAIT_MS).is_err()
+                {
+                    fill_silence(&mut last_data, sink.as_mut(), &mut zeros);
+                }
+            }
+            None => {
+                std::thread::sleep(Duration::from_millis(WAIT_MS as u64));
+                fill_silence(&mut last_data, sink.as_mut(), &mut zeros);
+            }
         }
     }
-    stream.stop();
+    if let Some(s) = stream {
+        s.stop();
+    }
+    if let Some(w) = default_watch {
+        w.join();
+    }
 }
 
 /// Capture audio WASAPI.
@@ -347,7 +433,7 @@ impl AudioBackend for WasapiBackend {
                 if !self.supports_app_capture() {
                     return Err(AudioError::AppCaptureUnsupported);
                 }
-                let watch = ProcessWatch::spawn(exe.clone())?;
+                let watch = process_watch(exe.clone())?;
                 self.thread = Some(
                     std::thread::Builder::new()
                         .name("psb-capture".into())
@@ -359,15 +445,19 @@ impl AudioBackend for WasapiBackend {
                 // Les objets COM ne traversent pas les threads : on ouvre dans le thread
                 // et on remonte le résultat de l'ouverture pour une erreur synchrone.
                 let (tx, rx) = mpsc::channel::<Result<(), AudioError>>();
+                let default_watch = match device_id {
+                    None => Some(default_output_watch()?),
+                    Some(_) => None,
+                };
                 self.thread = Some(
                     std::thread::Builder::new()
                         .name("psb-capture".into())
                         .spawn(move || {
                             init_com();
                             match Stream::for_output(device_id.as_deref()) {
-                                Ok(stream) => {
+                                Ok(first) => {
                                     let _ = tx.send(Ok(()));
-                                    run_output(stream, stop, sink);
+                                    run_output(device_id, first, default_watch, stop, sink);
                                 }
                                 Err(e) => {
                                     let _ = tx.send(Err(e));

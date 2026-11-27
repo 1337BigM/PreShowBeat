@@ -66,8 +66,10 @@ pub struct CaptureFormat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureStatus {
     Running,
-    /// L'application cible n'existe pas (ou plus) ; ré-attache automatique à son retour.
+    /// La source (application cible ou sortie) n'existe pas ou plus ; ré-attache
+    /// automatique à son retour.
     SourceLost,
+    /// Capture reprise après une perte, ou rouverte sur la nouvelle sortie par défaut.
     Reattached,
 }
 
