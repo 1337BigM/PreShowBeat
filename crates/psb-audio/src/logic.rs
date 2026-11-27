@@ -160,25 +160,57 @@ impl TrackTracker {
 
 /// Choisit la session média à suivre parmi `all`.
 ///
-/// - Application cible : seules ses sessions comptent (celle qui joue d'abord) ; si aucune
-///   ne correspond, rien n'est suivi et la détection reste purement audio (spec § 6.1 bis).
+/// - Application cible : seules ses sessions comptent ; si aucune ne correspond, rien
+///   n'est suivi et la détection reste purement audio (spec § 6.1 bis). Parmi elles :
+///   la session suivie si elle joue, sinon une qui joue, sinon la session suivie.
 /// - Source système : la seule session en lecture ; sinon (pause, plusieurs lectures)
-///   la session déjà suivie (`current`) si elle existe encore.
+///   la session suivie si elle existe encore.
+///
+/// Une application peut publier plusieurs sessions sous le même `app_id` (onglets d'un
+/// navigateur) : la session suivie (`current`) se reconnaît d'abord à son titre et à
+/// son artiste, ce qui évite de basculer de l'une à l'autre à chaque pause.
 pub fn select_media_session<'a>(
     all: &'a [MediaSnapshot],
     target_exe: Option<&str>,
-    current: Option<&str>,
+    current: Option<&MediaSnapshot>,
 ) -> Option<&'a MediaSnapshot> {
-    if let Some(exe) = target_exe {
-        let matching = || all.iter().filter(|s| media_session_matches(&s.app_id, exe));
-        return matching().find(|s| s.playing).or_else(|| matching().next());
+    let same = |s: &MediaSnapshot, c: &MediaSnapshot| {
+        s.app_id == c.app_id && s.title == c.title && s.artist == c.artist
+    };
+    // La session suivie parmi `pool` : même morceau d'abord, sinon même application.
+    let followed = |pool: &[&'a MediaSnapshot]| -> Option<&'a MediaSnapshot> {
+        let c = current?;
+        pool.iter()
+            .copied()
+            .find(|s| same(s, c))
+            .or_else(|| pool.iter().copied().find(|s| s.app_id == c.app_id))
+    };
+    let candidates: Vec<&MediaSnapshot> = match target_exe {
+        Some(exe) => all
+            .iter()
+            .filter(|s| media_session_matches(&s.app_id, exe))
+            .collect(),
+        None => all.iter().collect(),
+    };
+    let playing: Vec<&MediaSnapshot> = candidates.iter().copied().filter(|s| s.playing).collect();
+    if target_exe.is_some() {
+        if let Some(&first) = playing.first() {
+            let c = current;
+            return Some(
+                playing
+                    .iter()
+                    .copied()
+                    .find(|s| c.is_some_and(|c| same(s, c)))
+                    .unwrap_or(first),
+            );
+        }
+        return followed(&candidates).or_else(|| candidates.first().copied());
     }
-    let mut playing = all.iter().filter(|s| s.playing);
-    if let (Some(only), None) = (playing.next(), playing.next()) {
-        return Some(only);
+    match playing.as_slice() {
+        [only] => Some(only),
+        [] => followed(&candidates),
+        several => followed(several),
     }
-    let current = current?;
-    all.iter().find(|s| s.app_id == current)
 }
 
 /// Suit la session média retenue par [`select_media_session`] et en tire les événements.
@@ -186,7 +218,7 @@ pub fn select_media_session<'a>(
 /// instantané de la nouvelle application sert de référence, sans changement de morceau.
 pub struct MediaFollower {
     target_exe: Option<String>,
-    app_id: Option<String>,
+    current: Option<MediaSnapshot>,
     tracker: TrackTracker,
 }
 
@@ -194,17 +226,17 @@ impl MediaFollower {
     pub fn new(target_exe: Option<String>) -> Self {
         MediaFollower {
             target_exe,
-            app_id: None,
+            current: None,
             tracker: TrackTracker::new(),
         }
     }
 
     pub fn observe(&mut self, all: &[MediaSnapshot]) -> Option<MediaEvent> {
-        let snap = select_media_session(all, self.target_exe.as_deref(), self.app_id.as_deref())?;
-        if self.app_id.as_deref() != Some(snap.app_id.as_str()) {
-            self.app_id = Some(snap.app_id.clone());
+        let snap = select_media_session(all, self.target_exe.as_deref(), self.current.as_ref())?;
+        if self.current.as_ref().map(|c| c.app_id.as_str()) != Some(snap.app_id.as_str()) {
             self.tracker = TrackTracker::new();
         }
+        self.current = Some(snap.clone());
         self.tracker.observe(snap)
     }
 }

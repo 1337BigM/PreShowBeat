@@ -272,3 +272,41 @@ fn two_root_instances_keep_the_current_pid() {
     // Elle revient : on reste sur 7000.
     assert_eq!(w.poll(&a), WatchEvent::Unchanged);
 }
+
+#[test]
+fn pausing_does_not_jump_to_another_session_of_the_same_app() {
+    // Deux onglets Chrome (même app_id) : B en pause, listé en premier ; A joue.
+    let tabs = |a_playing: bool| {
+        [
+            session("Chrome", "Vidéo B", false),
+            session("Chrome", "Morceau A", a_playing),
+        ]
+    };
+    let mut f = MediaFollower::new(Some("chrome.exe".into()));
+    assert_eq!(f.observe(&tabs(true)), None);
+    assert_eq!(f.observe(&tabs(false)), Some(MediaEvent::PlaybackPaused));
+    assert_eq!(f.observe(&tabs(true)), Some(MediaEvent::PlaybackResumed));
+    // Source système : même règle quand plus rien ne joue.
+    let mut f = MediaFollower::new(None);
+    assert_eq!(f.observe(&tabs(true)), None);
+    assert_eq!(f.observe(&tabs(false)), Some(MediaEvent::PlaybackPaused));
+    assert_eq!(f.observe(&tabs(true)), Some(MediaEvent::PlaybackResumed));
+}
+
+#[test]
+fn another_session_starting_while_paused_is_followed() {
+    let mut f = MediaFollower::new(Some("chrome.exe".into()));
+    let a = session("Chrome", "Morceau A", true);
+    assert_eq!(f.observe(std::slice::from_ref(&a)), None);
+    let mut a_paused = a.clone();
+    a_paused.playing = false;
+    assert_eq!(
+        f.observe(&[a_paused.clone()]),
+        Some(MediaEvent::PlaybackPaused)
+    );
+    // L'utilisateur lance une autre vidéo : elle devient la session suivie.
+    assert_eq!(
+        f.observe(&[a_paused, session("Chrome", "Vidéo B", true)]),
+        changed("Chrome", "Vidéo B")
+    );
+}
