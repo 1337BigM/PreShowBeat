@@ -1,4 +1,4 @@
-# État du projet et suite — J3 terminé
+# État du projet et suite — J4 codé, démo de l'auteur à faire
 
 Date : 2026-11-27 · Document de reprise : à lire en premier.
 
@@ -7,17 +7,20 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - Conception : `docs/specs/2026-11-27-preshowbeat-design.md`
 - Plan 1 (J0 + J1, terminé) : `docs/plans/2026-11-27-j0-j1-capture-et-coeur-analyse.md`
 - Plan 2 (J2 + J2b, terminé) : `docs/plans/2026-11-27-j2-j2b-prototype-et-calage.md`
-- Plan 3 (J3, terminé sur la branche `j3`) : `docs/plans/2026-11-27-j3-application-tauri.md`
+- Plan 3 (J3, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j3-application-tauri.md`
+- Conception J4 : `docs/specs/2026-11-27-j4-theme-pulse-design.md`
+- Plan 4 (J4, codé sur la branche `j4`) : `docs/plans/2026-11-27-j4-theme-pulse.md`
 - Notes :
   - `docs/notes/2026-11-27-j0-capture.md` ;
   - `docs/notes/2026-11-27-j2-verification.md` ;
   - `docs/notes/2026-11-27-j2b-calage.md` ;
-  - `docs/notes/2026-11-27-j3-verification.md`.
+  - `docs/notes/2026-11-27-j3-verification.md` ;
+  - `docs/notes/2026-11-27-j4-verification.md` (**à lire pour la démo J4**).
 
 ## Branches et dépôt
 
-- `main` : J0, J1, J2 et J2b. Poussée sur le dépôt privé `origin` (GitHub).
-- `j3` : plan 3 complet, créée depuis `main`. Revue de fin de branche, puis fusion dans `main` sur accord de l'auteur.
+- `main` : J0 à J3. Poussée sur le dépôt privé `origin` (GitHub).
+- `j4` : plan 4 complet (tâches 1 à 10), créée depuis `main`, avec `main` 83d1117 fusionné. Non poussée. Restent la démonstration de l'auteur, la revue de fin de branche, puis la fusion dans `main` sur accord.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -25,6 +28,16 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
   - aucun `git push` sans accord ;
   - aucun chemin du profil Windows dans les fichiers, logs ou sorties ;
   - toute nouvelle dépendance est justifiée et validée par l'auteur.
+
+## Fait dans le plan 4 (J4)
+
+- Réglages visuels : disposition (`circle` ou `bottom`), titre, texte de fin, durée du compte à rebours, mode repos, révision de l'image. Tolérants et validés.
+- Compte à rebours tenu par le serveur : message `countdown`, champ `countdown` dans `hello`. Chaque client calcule la fin sur sa propre horloge.
+- Image centrale : réduite à 512×512 dans l'UI, recopiée par l'app (`logo.png` dans le dossier de configuration), servie par `/user/logo`.
+- Overlay « Pulse » en Canvas 2D : deux dispositions, cercle qui suit les basses, coup sur les beats, halo, particules, onde de choc, tremblement, texte, mode repos. Aperçu à demi-résolution.
+- UI : disposition, titre, image, mode repos, compte à rebours (durée, lancer, remise à zéro, état), texte de fin.
+- Calage des beats : flux cumulé sur 4 sauts, plancher réglé par la sensibilité. Drops de référence inchangés.
+- Tests : 206 tests Rust, 25 de l'overlay et 16 de l'UI.
 
 ## Fait dans le plan 3 (tâches 1 à 9)
 
@@ -57,11 +70,12 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Points ouverts
 
-- **Mémoire fenêtre ouverte** : environ 272 Mo privés (app et WebView2).
+- **Mémoire fenêtre ouverte** : mesurés à l'identique, J3 pèse 303 Mo et J4 de 331 à 362 Mo (privés, app et WebView2). Les 272 Mo de la note J3 venaient d'autres conditions.
   - C'est un **anti-objectif franchi** : le spec § 2 cite « Empreinte d'un Electron (> 200 Mo RAM) ». La cible du § 9 (moins de 120 Mo) est aussi manquée.
-  - Revenir sous 200 Mo est un **critère de sortie de J5**. Détails et pistes dans la note J3.
+  - Le critère de J4 (« pas au-dessus de J3 ») n'est pas tenu : environ +35 Mo.
+  - Revenir sous 200 Mo est un **critère de sortie de J5** (décision de l'auteur). Pistes dans la note J4.
 - Breakdown qui persiste après un retour des basses non confirmé : une hausse d'énergie ultérieure peut donner un faux drop (défaut antérieur au calage).
-- Calage des beats : le curseur « Sensibilité » n'agit pas sur les drops, et le détecteur de beats reste muet sur plusieurs morceaux réels. À faire avec le visuel (J4).
+- Beats : calés en J4. Reste un silence de 2,3 s dans Loop à la sensibilité 0,5, juste avant son breakdown (kicks faibles). Voir la note J4.
 - Vérification manuelle en attente : brancher ou débrancher un casque pendant une capture de la sortie système.
 - Points mineurs de la première revue, non repris :
   - `media_session_matches` en « contient » ;
@@ -72,13 +86,11 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Suite
 
-1. Plan 4 : J4, thème « Pulse » (spec § 8) :
-   - spectre circulaire (64 bandes en miroir) **autour** d'un cercle central ;
-   - **image choisie par l'utilisateur dans le cercle** (logo ou photo de profil, route `/user/logo`) ;
-   - particules et effets de drop ;
-   - texte et compte à rebours ;
-   - mode repos.
-2. J5 (robustesse, mesures, logs fichier), puis J6 (publication).
+1. Fin de J4 :
+   - démonstration de l'auteur dans OBS (liste dans la note J4) ;
+   - revue de fin de branche et corrections ;
+   - fusion de `j4` dans `main` sur accord. Push uniquement sur accord.
+2. J5 (robustesse, mémoire sous 200 Mo, mesures, logs fichier), puis J6 (publication).
 
 ### Après la V1 (idée de l'auteur, 2026-11-27)
 
