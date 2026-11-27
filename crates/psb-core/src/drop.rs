@@ -104,6 +104,9 @@ pub struct DropDetector {
     last_strength: f32,
     /// Force minimale exigée du prochain drop (non nulle après un réarmement en Cooldown).
     min_strength: f32,
+    /// Sauts du Breakdown réarmé pendant lesquels `min_strength` s'applique : le reste
+    /// du Cooldown d'origine, après quoi c'est un Breakdown ordinaire.
+    override_hops: u32,
 }
 
 fn coef(hop_secs: f32, tau_s: f32) -> f32 {
@@ -137,6 +140,7 @@ impl DropDetector {
             pending: None,
             last_strength: 0.0,
             min_strength: 0.0,
+            override_hops: 0,
         }
     }
 
@@ -261,8 +265,10 @@ impl DropDetector {
                     self.gap_hops = 0;
                 }
                 if self.gap_hops >= self.hops(REARM_S) {
+                    let left = self.hops(COOLDOWN_S).saturating_sub(self.counter);
                     self.enter(DetectorState::Breakdown);
                     self.min_strength = OVERRIDE * self.last_strength;
+                    self.override_hops = left;
                 } else if self.counter >= self.hops(COOLDOWN_S) {
                     self.enter(DetectorState::Normal);
                 }
@@ -279,6 +285,10 @@ impl DropDetector {
     /// reste haute, que les basses dominent et ne retombent pas ; émis s'il tient
     /// `CONFIRM_S` avec un beat.
     fn breakdown(&mut self, t_ms: u64, beat: &BeatOut, ratio: f32) -> Option<DropEvent> {
+        // Fin du Cooldown d'origine : l'exigence renforcée tombe.
+        if self.min_strength > 0.0 && self.counter >= self.override_hops {
+            self.min_strength = 0.0;
+        }
         let bass_back = self.b_s > ratio * self.b_ref;
         let energy_up = self.e_s > ENERGY_RATIO * self.e_l;
         let bassy = self.share >= MIN_BASS_SHARE;
@@ -312,13 +322,7 @@ impl DropDetector {
             // Retour avorté : on reste en Breakdown.
             return None;
         }
-        // Un réarmement en Cooldown n'attend pas plus longtemps qu'un Cooldown.
-        let timeout = if self.min_strength > 0.0 {
-            COOLDOWN_S
-        } else {
-            BREAKDOWN_TIMEOUT_S
-        };
-        if self.counter >= self.hops(timeout) {
+        if self.counter >= self.hops(BREAKDOWN_TIMEOUT_S) {
             self.rearm_blocked = true;
             self.enter(DetectorState::Normal);
             return None;

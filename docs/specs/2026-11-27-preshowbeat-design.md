@@ -160,7 +160,7 @@ Grandeurs suivies :
  Breakdown ──(retour confirmé, voir ci-dessous)──► Drop (événement émis, daté du début du retour)
  Breakdown ──(> 30 s sans retour)──► Normal
  Drop ──(immédiat)──► Cooldown (12 s)
- Cooldown ──(B_s < 0.45·B_ref pendant ≥ 0,75 s)──► Breakdown « renforcé » (≤ 12 s)
+ Cooldown ──(B_s < 0.45·B_ref pendant ≥ 0,75 s)──► Breakdown « renforcé » (jusqu'à la fin du Cooldown)
  Cooldown ──► Normal
  n'importe quel état ──(Silence)──► Silence ──(son revenu)──► WarmUp
 ```
@@ -170,7 +170,7 @@ Grandeurs suivies :
   - les basses dominent : `part ≥ 0,1` ;
   - les basses ne retombent pas sous `0,85·B_ref`. Elles peuvent pulser avec les kicks, mais une montée rythmée par des kicks seuls retombe entre les coups, alors qu'un vrai drop apporte des basses soutenues ;
   - un beat est vu, soit dans la seconde qui précède le retour, soit pendant la confirmation.
-- **Breakdown renforcé** (après un réarmement en Cooldown) : le drop n'est accepté que si sa force (`pic de B_s/(seuil·B_ref)` × `E_s/(1,4·E_l)`) vaut au moins **4 fois** celle du drop précédent. Ce cas sert à récupérer un vrai drop survenu juste après une montée prise à tort pour un drop.
+- **Breakdown renforcé** (après un réarmement en Cooldown) : le drop n'est accepté que si sa force (`pic de B_s/(seuil·B_ref)` × `E_s/(1,4·E_l)`) vaut au moins **4 fois** celle du drop précédent, **jusqu'à la fin du Cooldown d'origine** ; ensuite c'est un Breakdown ordinaire. Ce cas sert à récupérer un vrai drop survenu juste après une montée prise à tort pour un drop, sans allonger la suppression au-delà des 12 s.
 - « Seuil de drop » (UI) pilote `seuil_drop` (plage ~1,1–2,0) ; « Sensibilité » pilote le `k` des beats.
 - Chaque drop porte une **intensité 0–1** (amplitude du saut) que l'overlay utilise pour doser l'effet.
 - Gardes anti faux positifs : WarmUp après chaque silence (pub, pause) **et à chaque changement de morceau signalé par le lecteur** (fondu enchaîné, lecture sans blanc), Breakdown exigeant du son non silencieux, Cooldown, retour confirmé (basses soutenues + énergie + part des basses + beat). La part des basses est vérifiée **au retour** et non à l'armement : les intros pauvres en basses peuvent armer, la parole et les contenus sans basses ne déclenchent pas.

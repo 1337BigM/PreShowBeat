@@ -255,3 +255,23 @@ fn much_stronger_drop_overrides_cooldown() {
     assert!((d[0] - 24.0).abs() <= 1.0, "{d:?}");
     assert!((d[1] - 29.5).abs() <= 1.0, "{d:?}");
 }
+
+#[test]
+fn rearm_in_cooldown_does_not_outlast_the_cooldown() {
+    // Coupure brève des basses pendant le Cooldown (réarmement exigeant), puis vrai
+    // breakdown et drop ordinaire 14 s après le premier : il doit être détecté.
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(4.0),
+        g.edm_drop(6.0),
+        g.edm_breakdown(1.5),
+        g.edm_verse(2.5),
+        g.edm_breakdown(4.0),
+        g.edm_drop(10.0),
+    ]);
+    let d = drops(&run(&x, &[]));
+    assert_eq!(d.len(), 2, "{d:?}");
+    assert!((d[0] - 24.0).abs() <= 1.0, "{d:?}");
+    assert!((d[1] - 38.0).abs() <= 1.0, "{d:?}");
+}
