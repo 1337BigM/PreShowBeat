@@ -165,3 +165,12 @@ fn watcher_starts_lost_when_target_is_absent() {
     assert_eq!(w.poll(&procs()), WatchEvent::Lost);
     assert_eq!(w.poll(&procs()), WatchEvent::Unchanged);
 }
+
+#[test]
+fn windows_audio_engine_is_not_a_source() {
+    let mut table = procs();
+    table.push(p(3916, None, "audiodg.exe"));
+    let s = sources_from_sessions(&[(3916, true), (13716, true)], &table);
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(s[0].label, "Metrolist");
+}

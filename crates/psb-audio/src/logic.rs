@@ -6,6 +6,9 @@ use crate::types::{MediaEvent, SourceId, SourceInfo, exe_stem};
 /// Build Windows minimal pour la capture par application.
 pub const MIN_APP_CAPTURE_BUILD: u32 = 20348;
 
+/// Processus système qui portent des sessions audio sans être des sources à capter.
+const SYSTEM_AUDIO_PROCESSES: &[&str] = &["audiodg.exe"];
+
 /// Entrée de la table des processus.
 #[derive(Clone, Debug)]
 pub struct ProcEntry {
@@ -43,7 +46,7 @@ pub fn find_target(procs: &[ProcEntry], exe: &str) -> Option<u32> {
 }
 
 /// Sources applications à partir des sessions audio `(pid, active)` de toutes les sorties :
-/// dédoublonnées par exécutable racine, PID 0 et processus inconnus exclus,
+/// dédoublonnées par exécutable racine, PID 0, processus inconnus et moteur audio exclus,
 /// actives d'abord puis par libellé.
 pub fn sources_from_sessions(sessions: &[(u32, bool)], procs: &[ProcEntry]) -> Vec<SourceInfo> {
     let mut out: Vec<SourceInfo> = Vec::new();
@@ -55,6 +58,12 @@ pub fn sources_from_sessions(sessions: &[(u32, bool)], procs: &[ProcEntry]) -> V
             continue;
         };
         let exe = root.exe.clone();
+        if SYSTEM_AUDIO_PROCESSES
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(&exe))
+        {
+            continue;
+        }
         match out
             .iter_mut()
             .find(|s| matches!(&s.id, SourceId::App { exe: e } if e.eq_ignore_ascii_case(&exe)))

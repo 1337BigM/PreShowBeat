@@ -167,3 +167,33 @@ fn frame_serializes_state_lowercase() {
         "breakdown"
     );
 }
+
+/// Vérification en direct (J2) : en silence depuis le démarrage, les barres doivent être vides.
+#[test]
+fn silence_from_start_shows_nothing() {
+    let outs = agc_run(&Gen::new(SR).silence(3.0), AnalysisSettings::default());
+    let last = outs.last().unwrap();
+    assert!(last.bands.iter().all(|&b| b == 0), "{:?}", &last.bands[..8]);
+    assert_eq!((last.bass, last.energy), (0.0, 0.0));
+}
+
+#[test]
+fn bars_fall_to_zero_when_music_stops() {
+    let g = Gen::new(SR);
+    let outs = agc_run(
+        &concat(vec![g.edm_verse(5.0), g.silence(2.0)]),
+        AnalysisSettings::default(),
+    );
+    let last = outs.last().unwrap();
+    assert!(last.bands.iter().all(|&b| b < 5), "{:?}", &last.bands[..8]);
+    assert!(last.bass < 0.02, "bass = {}", last.bass);
+}
+
+#[test]
+fn very_low_noise_floor_is_not_full_scale() {
+    // Bruit de fond à −70 dBFS (sous le seuil de silence) : rien ne s'affiche.
+    let mut x = Gen::new(SR).noise(3.0, 1.0, 9);
+    gain_db(&mut x, -70.0);
+    let outs = agc_run(&x, AnalysisSettings::default());
+    assert!(outs.last().unwrap().bands.iter().all(|&b| b == 0));
+}

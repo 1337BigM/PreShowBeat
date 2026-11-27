@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/psb-core", "crates/psb-audio", "crates/psb-engine", "crates/psb-server", "tools/psb-replay"]
+members = ["crates/psb-core", "crates/psb-audio", "crates/psb-engine", "crates/psb-server", "tools/psb-dev", "tools/psb-replay"]
 exclude = ["spikes"]
 
 [workspace.package]

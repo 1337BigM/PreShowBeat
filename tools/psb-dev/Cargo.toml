@@ -1,0 +1,18 @@
+[package]
+name = "psb-dev"
+description = "Binaire de développement PreShowBeat : capture live, serveur overlay, enregistrement de traces (sans UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+psb-audio = { path = "../../crates/psb-audio" }
+psb-core = { path = "../../crates/psb-core" }
+psb-engine = { path = "../../crates/psb-engine" }
+psb-server = { path = "../../crates/psb-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"

@@ -17,7 +17,8 @@ pub trait AssetSource: Send + Sync + 'static {
 
 /// Overlay compilé par Vite, embarqué à la compilation (lu sur disque en debug).
 #[derive(RustEmbed)]
-#[folder = "$CARGO_MANIFEST_DIR/../../overlay/dist"]
+// Chemin relatif à la crate (pas d'interpolation de variables sans feature dédiée).
+#[folder = "../../overlay/dist"]
 #[allow_missing = true]
 struct Dist;
 

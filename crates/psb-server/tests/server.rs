@@ -312,3 +312,15 @@ async fn errors_when_all_ports_are_taken() {
     .await;
     assert!(matches!(r, Err(ServerError::NoFreePort(47910, 47911))));
 }
+
+#[test]
+fn embedded_overlay_serves_the_vite_build_when_present() {
+    use psb_server::{AssetSource, EmbeddedOverlay};
+    let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/../../overlay/dist/index.html");
+    if std::path::Path::new(dist).exists() {
+        let index = EmbeddedOverlay
+            .get("index.html")
+            .expect("index.html embarqué");
+        assert!(index.mime.starts_with("text/html"));
+    }
+}

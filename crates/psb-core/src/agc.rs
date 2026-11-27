@@ -106,7 +106,13 @@ impl Agc {
         let floor = self.reference_db - RANGE_DB;
         let mut bands = [0u8; N_BANDS];
         for i in 0..N_BANDS {
-            let target = ((levels[i] - floor) / RANGE_DB).clamp(0.0, 1.0);
+            // En silence, rien à afficher : les barres retombent (sinon le plancher de
+            // bruit, normalisé contre une référence jamais établie, s'afficherait plein).
+            let target = if silent {
+                0.0
+            } else {
+                ((levels[i] - floor) / RANGE_DB).clamp(0.0, 1.0)
+            };
             let s = &mut self.smoothed[i];
             let c = if target > *s {
                 self.attack
@@ -123,8 +129,11 @@ impl Agc {
             self.energy_ref_db =
                 (self.energy_ref_db - REF_DECAY_DB_PER_S * self.hop_secs).max(e_db);
         }
-        let energy =
-            ((e_db - (self.energy_ref_db - ENERGY_RANGE_DB)) / ENERGY_RANGE_DB).clamp(0.0, 1.0);
+        let energy = if silent {
+            0.0
+        } else {
+            ((e_db - (self.energy_ref_db - ENERGY_RANGE_DB)) / ENERGY_RANGE_DB).clamp(0.0, 1.0)
+        };
 
         self.aggregate(bands, energy, layout)
     }
