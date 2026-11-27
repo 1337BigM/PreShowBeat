@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
 pub struct AnalysisSettings {
     /// Sensibilité des beats.
     pub sensitivity: f32,
@@ -56,6 +57,7 @@ impl AnalysisSettings {
 
 /// Réglages visuels relayés à l'overlay (le cœur ne les interprète pas).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
 pub struct VisualSettings {
     pub primary_color: String,
     pub secondary_color: String,
@@ -73,9 +75,81 @@ impl Default for VisualSettings {
     }
 }
 
-/// Source unique de vérité des réglages (spec § 7.3).
+/// Source unique de vérité des réglages (spec § 7.3). Un champ manquant prend sa valeur
+/// par défaut, un champ inconnu est ignoré (fichier d'une autre version).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
 pub struct Settings {
     pub analysis: AnalysisSettings,
     pub visual: VisualSettings,
+}
+
+/// Couleur `#RRGGBB` (hexadécimal, casse indifférente).
+pub fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Settings {
+    /// Curseurs bornés ; une couleur invalide ou une intensité non finie reprend sa valeur
+    /// par défaut.
+    pub fn validated(self) -> Settings {
+        let d = VisualSettings::default();
+        let color = |c: String, fallback: String| if is_hex_color(&c) { c } else { fallback };
+        Settings {
+            analysis: self.analysis.clamped(),
+            visual: VisualSettings {
+                primary_color: color(self.visual.primary_color, d.primary_color),
+                secondary_color: color(self.visual.secondary_color, d.secondary_color),
+                effect_intensity: unit(self.visual.effect_intensity, d.effect_intensity),
+            },
+        }
+    }
+
+    /// Applique les seuls champs fournis ; une couleur invalide garde la valeur précédente.
+    pub fn apply(&self, patch: &SettingsPatch) -> Settings {
+        let mut out = self.clone();
+        if let Some(a) = &patch.analysis {
+            let s = &mut out.analysis;
+            s.sensitivity = a.sensitivity.unwrap_or(s.sensitivity);
+            s.drop_threshold = a.drop_threshold.unwrap_or(s.drop_threshold);
+            s.smoothing = a.smoothing.unwrap_or(s.smoothing);
+        }
+        if let Some(v) = &patch.visual {
+            let s = &mut out.visual;
+            for (field, value) in [
+                (&mut s.primary_color, &v.primary_color),
+                (&mut s.secondary_color, &v.secondary_color),
+            ] {
+                if let Some(c) = value.as_ref().filter(|c| is_hex_color(c)) {
+                    field.clone_from(c);
+                }
+            }
+            s.effect_intensity = v.effect_intensity.unwrap_or(s.effect_intensity);
+        }
+        out.validated()
+    }
+}
+
+/// Modification partielle envoyée par l'UI : seuls les champs présents changent.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct SettingsPatch {
+    pub analysis: Option<AnalysisPatch>,
+    pub visual: Option<VisualPatch>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct AnalysisPatch {
+    pub sensitivity: Option<f32>,
+    pub drop_threshold: Option<f32>,
+    pub smoothing: Option<f32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct VisualPatch {
+    pub primary_color: Option<String>,
+    pub secondary_color: Option<String>,
+    pub effect_intensity: Option<f32>,
 }

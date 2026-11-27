@@ -29,6 +29,17 @@ impl SourceId {
         }
     }
 
+    /// Forme texte, inverse de [`SourceId::parse`] (`exe`, `system`, `system:<id>`).
+    pub fn to_arg(&self) -> String {
+        match self {
+            SourceId::App { exe } => exe.clone(),
+            SourceId::System { device_id: None } => "system".to_string(),
+            SourceId::System {
+                device_id: Some(id),
+            } => format!("system:{id}"),
+        }
+    }
+
     /// Libellé lisible par défaut.
     pub fn label_hint(&self) -> String {
         match self {
@@ -162,6 +173,22 @@ mod tests {
             let json = serde_json::to_string(&id).unwrap();
             assert_eq!(serde_json::from_str::<SourceId>(&json).unwrap(), id);
         }
+    }
+
+    #[test]
+    fn to_arg_roundtrips_with_parse() {
+        for id in [
+            SourceId::App {
+                exe: "Metrolist.exe".into(),
+            },
+            SourceId::System { device_id: None },
+            SourceId::System {
+                device_id: Some("{0.0.0.00000000}.{abc}".into()),
+            },
+        ] {
+            assert_eq!(SourceId::parse(&id.to_arg()), id);
+        }
+        assert_eq!(SourceId::System { device_id: None }.to_arg(), "system");
     }
 
     #[test]

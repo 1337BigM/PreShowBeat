@@ -82,13 +82,7 @@ mod app {
             );
         }
         for s in backend.list_sources()? {
-            let id = match &s.id {
-                SourceId::App { exe } => exe.clone(),
-                SourceId::System { device_id: None } => "system".into(),
-                SourceId::System {
-                    device_id: Some(id),
-                } => format!("system:{id}"),
-            };
+            let id = s.id.to_arg();
             println!(
                 "{} {:<28} --source {id}",
                 if s.active { "●" } else { " " },
