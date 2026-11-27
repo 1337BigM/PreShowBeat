@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use psb_core::{AnalysisFrame, DetectorState, DropEvent, N_BANDS, Settings};
 use psb_server::protocol::CaptureState;
-use psb_server::{Asset, MemoryAssets, ServerConfig, ServerError, ServerHandle, start};
+use psb_server::{Asset, MemoryAssets, MemoryLogo, ServerConfig, ServerError, ServerHandle, start};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -42,6 +42,7 @@ async fn server(with_index: bool) -> ServerHandle {
             ports: 0..=0,
             assets: assets(with_index),
             allowed_origins: Vec::new(),
+            logo: None,
         },
         Settings::default(),
     )
@@ -337,6 +338,7 @@ async fn falls_back_to_next_free_port() {
             ports: 47900..=47901,
             assets: assets(true),
             allowed_origins: Vec::new(),
+            logo: None,
         },
         Settings::default(),
     )
@@ -355,6 +357,7 @@ async fn errors_when_all_ports_are_taken() {
             ports: 47910..=47911,
             assets: assets(true),
             allowed_origins: Vec::new(),
+            logo: None,
         },
         Settings::default(),
     )
@@ -380,6 +383,7 @@ async fn server_allowing(origins: &[&str]) -> ServerHandle {
             ports: 0..=0,
             assets: assets(true),
             allowed_origins: origins.iter().map(|o| o.to_string()).collect(),
+            logo: None,
         },
         Settings::default(),
     )
@@ -505,5 +509,72 @@ async fn countdown_changes_are_broadcast() {
     srv.reset_countdown();
     let reset = next_of(&mut c, "countdown").await;
     assert_eq!(reset["state"], "idle");
+    srv.shutdown().await;
+}
+
+// --- Image centrale (/user/logo) ---
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake";
+
+async fn server_with_logo(logo: Option<Arc<MemoryLogo>>) -> ServerHandle {
+    start(
+        ServerConfig {
+            ports: 0..=0,
+            assets: assets(true),
+            allowed_origins: Vec::new(),
+            logo: logo.map(|l| l as Arc<dyn psb_server::LogoSource>),
+        },
+        Settings::default(),
+    )
+    .await
+    .unwrap()
+}
+
+/// Requête HTTP brute ; renvoie (code, en-têtes en minuscules, corps en octets).
+async fn get_bytes(port: u16, path: &str) -> (u16, String, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
+    let code = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (code, head, buf[split + 4..].to_vec())
+}
+
+#[tokio::test]
+async fn logo_served_as_png_no_store() {
+    let logo = Arc::new(MemoryLogo(std::sync::Mutex::new(Some(PNG.to_vec()))));
+    let srv = server_with_logo(Some(logo)).await;
+    for path in ["/user/logo", "/user/logo?v=3"] {
+        let (code, head, body) = get_bytes(srv.port(), path).await;
+        assert_eq!(code, 200, "{path}");
+        assert!(head.contains("content-type: image/png"), "{head}");
+        assert!(head.contains("cache-control: no-store"), "{head}");
+        assert_eq!(body, PNG);
+    }
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn logo_absent_is_404() {
+    let srv = server_with_logo(None).await;
+    assert_eq!(get_bytes(srv.port(), "/user/logo").await.0, 404);
+    srv.shutdown().await;
+    let empty = Arc::new(MemoryLogo(std::sync::Mutex::new(None)));
+    let srv = server_with_logo(Some(empty)).await;
+    assert_eq!(get_bytes(srv.port(), "/user/logo").await.0, 404);
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn logo_refuses_foreign_host() {
+    let logo = Arc::new(MemoryLogo(std::sync::Mutex::new(Some(PNG.to_vec()))));
+    let srv = server_with_logo(Some(logo)).await;
+    assert_eq!(raw_status(srv.port(), "/user/logo", "evil.com").await, 403);
     srv.shutdown().await;
 }

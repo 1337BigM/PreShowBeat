@@ -155,6 +155,7 @@ fn rig_with(
                 ports: 0..=0,
                 assets: Arc::new(MemoryAssets(assets)),
                 allowed_origins: Vec::new(),
+                logo: None,
             },
             Settings::default(),
         ))

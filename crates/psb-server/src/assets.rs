@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use rust_embed::RustEmbed;
 
@@ -13,6 +14,20 @@ pub struct Asset {
 /// Source des fichiers servis sous `/overlay/` (chemin relatif, ex. `assets/app.js`).
 pub trait AssetSource: Send + Sync + 'static {
     fn get(&self, path: &str) -> Option<Asset>;
+}
+
+/// Image centrale choisie par l'utilisateur (PNG), servie sous `/user/logo`.
+pub trait LogoSource: Send + Sync + 'static {
+    fn get(&self) -> Option<Vec<u8>>;
+}
+
+/// Image en mémoire (tests).
+pub struct MemoryLogo(pub Mutex<Option<Vec<u8>>>);
+
+impl LogoSource for MemoryLogo {
+    fn get(&self) -> Option<Vec<u8>> {
+        self.0.lock().expect("verrou de l'image").clone()
+    }
 }
 
 /// Overlay compilé par Vite, embarqué à la compilation (lu sur disque en debug).

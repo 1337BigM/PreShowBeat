@@ -18,7 +18,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
-use crate::assets::{AssetSource, EmbeddedOverlay};
+use crate::assets::{AssetSource, EmbeddedOverlay, LogoSource};
 use crate::countdown::{Countdown, CountdownView};
 use crate::decimate::Decimator;
 use crate::guard::{host_allowed, origin_allowed};
@@ -33,6 +33,8 @@ pub struct ServerConfig {
     pub assets: Arc<dyn AssetSource>,
     /// Origines acceptées sur `/ws` en plus du serveur lui-même (WebView de l'app).
     pub allowed_origins: Vec<String>,
+    /// Image centrale servie sous `/user/logo` (aucune : 404).
+    pub logo: Option<Arc<dyn LogoSource>>,
 }
 
 impl Default for ServerConfig {
@@ -41,6 +43,7 @@ impl Default for ServerConfig {
             ports: 47800..=47809,
             assets: Arc::new(EmbeddedOverlay),
             allowed_origins: Vec::new(),
+            logo: None,
         }
     }
 }
@@ -60,6 +63,7 @@ struct Shared {
     overlay_clients: AtomicUsize,
     decimator: Mutex<Decimator>,
     assets: Arc<dyn AssetSource>,
+    logo: Option<Arc<dyn LogoSource>>,
     allowed_origins: Vec<String>,
     port: u16,
     shutdown: watch::Sender<bool>,
@@ -211,6 +215,7 @@ pub async fn start(cfg: ServerConfig, settings: Settings) -> Result<ServerHandle
         overlay_clients: AtomicUsize::new(0),
         decimator: Mutex::new(Decimator::new(FRAME_RATE_HZ)),
         assets: cfg.assets,
+        logo: cfg.logo,
         allowed_origins: cfg.allowed_origins,
         port: addr.port(),
         shutdown,
@@ -221,6 +226,7 @@ pub async fn start(cfg: ServerConfig, settings: Settings) -> Result<ServerHandle
         .route("/overlay", get(index))
         .route("/overlay/", get(index))
         .route("/overlay/{*path}", get(asset))
+        .route("/user/logo", get(user_logo))
         .route("/ws", get(ws_upgrade))
         .layer(middleware::from_fn(check_host))
         .with_state(shared.clone());
@@ -251,6 +257,21 @@ fn serve_asset(shared: &Shared, path: &str) -> Response {
         None if path == "index.html" => {
             (StatusCode::SERVICE_UNAVAILABLE, NOT_BUILT).into_response()
         }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Image centrale : jamais mise en cache (l'overlay la recharge à chaque révision).
+async fn user_logo(State(shared): State<Arc<Shared>>) -> Response {
+    match shared.logo.as_ref().and_then(|l| l.get()) {
+        Some(png) => (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            png,
+        )
+            .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

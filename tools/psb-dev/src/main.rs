@@ -116,6 +116,7 @@ mod app {
                     ports,
                     assets: Arc::new(EmbeddedOverlay),
                     allowed_origins: Vec::new(),
+                    logo: None,
                 },
                 settings,
             )

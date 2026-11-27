@@ -7,5 +7,5 @@ pub mod guard;
 pub mod protocol;
 mod server;
 
-pub use assets::{Asset, AssetSource, EmbeddedOverlay, MemoryAssets};
+pub use assets::{Asset, AssetSource, EmbeddedOverlay, LogoSource, MemoryAssets, MemoryLogo};
 pub use server::{ServerConfig, ServerError, ServerHandle, start};
