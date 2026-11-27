@@ -149,14 +149,7 @@ fn clean_text_truncates_by_chars() {
 
 #[test]
 fn clean_text_replaces_controls_and_trims() {
-    assert_eq!(
-        clean_text(
-            "  Live
-soon	 ",
-            60
-        ),
-        "Live soon"
-    );
+    assert_eq!(clean_text("  Live\nsoon\t ", 60), "Live soon");
 }
 
 fn visual_patch(v: VisualPatch) -> SettingsPatch {
