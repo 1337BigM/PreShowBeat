@@ -12,6 +12,7 @@ mod drop;
 mod frame;
 mod settings;
 mod spectrum;
+mod trace;
 
 pub use agc::{Agc, AgcOut};
 pub use analyzer::Analyzer;
@@ -22,3 +23,4 @@ pub use drop::{DropDetector, DropOut};
 pub use frame::{AnalysisFrame, DetectorState, DropEvent};
 pub use settings::AnalysisSettings;
 pub use spectrum::{RawBands, SpectrumAnalyzer};
+pub use trace::{TraceError, TraceHeader, TraceReader, TraceRecord, TraceWriter};

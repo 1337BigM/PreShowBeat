@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 realfft = "3"
 serde = { version = "1", features = ["derive"] }
+thiserror = "2"
 
 [dev-dependencies]
 serde_json = "1"
