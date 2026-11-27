@@ -3,7 +3,9 @@
 //! Flux = somme, sur les bandes 30–150 Hz, de la hausse (dB) de chaque bande
 //! au-dessus de son maximum sur les `LAG` sauts précédents. Les bandes trop
 //! loin sous la bande la plus forte du spectre sont ramenées à un plancher
-//! relatif, pour ignorer les fuites spectrales d'un contenu sans basses.
+//! relatif, pour ignorer les fuites spectrales d'un contenu sans basses. Le flux
+//! est cumulé sur `FLUX_WINDOW` sauts (balayage descendant d'un kick), et le seuil
+//! plancher suit le curseur « Sensibilité ».
 
 use std::collections::VecDeque;
 
@@ -19,8 +21,21 @@ const PULSE_TAU_S: f32 = 0.06;
 const LAG: usize = 3;
 /// Nombre maximal de bandes de basses suivies (5 à 48 kHz).
 const MAX_BASS_BANDS: usize = 16;
-/// Seuil plancher (dB cumulés) au-dessus de médiane + k·MAD.
-const FLOOR_DB: f32 = 22.0;
+/// Nombre de sauts dont le flux est cumulé (~43 ms à 48 kHz). La hauteur d'un kick
+/// descend : sa montée balaye les bandes des aigus vers les graves en 4–5 sauts, et le flux
+/// d'un saut isolé n'en voit qu'un morceau (calage J4 sur « Loop », « Take Me », « 3am »).
+const FLUX_WINDOW: usize = 4;
+/// Seuil plancher (dB cumulés) au-dessus de médiane + k·MAD du flux cumulé, selon la
+/// sensibilité : `FLOOR_STRICT_DB` à sensibilité 0 (k = 3), `FLOOR_LOOSE_DB` à 1 (k = 1).
+/// À 0,5 (27 dB), le bruit blanc ne déclenche rien (excès maximal mesuré : 26 dB) et les
+/// kicks réels passent (excès de 25 à 41 dB).
+const FLOOR_STRICT_DB: f32 = 40.0;
+const FLOOR_LOOSE_DB: f32 = 14.0;
+
+fn floor_db(k: f32) -> f32 {
+    let strictness = ((k - 1.0) / 2.0).clamp(0.0, 1.0);
+    FLOOR_LOOSE_DB + (FLOOR_STRICT_DB - FLOOR_LOOSE_DB) * strictness
+}
 /// Plancher relatif : une bande à plus de 50 dB sous la plus forte est ignorée.
 const RELATIVE_FLOOR_DB: f32 = 50.0;
 /// En dessous de ce niveau de crête, le saut est considéré muet.
@@ -36,6 +51,8 @@ pub struct BeatOut {
 pub struct BeatDetector {
     previous: [[f32; MAX_BASS_BANDS]; LAG],
     head: usize,
+    window: [f32; FLUX_WINDOW],
+    window_head: usize,
     filled: usize,
     history: VecDeque<f32>,
     capacity: usize,
@@ -63,6 +80,8 @@ impl BeatDetector {
         BeatDetector {
             previous: [[0.0; MAX_BASS_BANDS]; LAG],
             head: 0,
+            window: [0.0; FLUX_WINDOW],
+            window_head: 0,
             filled: 0,
             history: VecDeque::with_capacity(capacity),
             capacity,
@@ -97,7 +116,7 @@ impl BeatDetector {
             *dst = l.max(top - RELATIVE_FLOOR_DB);
         }
 
-        let flux = if self.filled == LAG {
+        let hop_flux: f32 = if self.filled == LAG {
             (0..n)
                 .map(|b| {
                     let reference = self.previous.iter().map(|p| p[b]).fold(f32::MIN, f32::max);
@@ -107,6 +126,10 @@ impl BeatDetector {
         } else {
             0.0
         };
+        // Flux cumulé sur les FLUX_WINDOW derniers sauts (anneau fixe).
+        self.window[self.window_head] = hop_flux;
+        self.window_head = (self.window_head + 1) % FLUX_WINDOW;
+        let flux: f32 = self.window.iter().sum();
         // Anneau fixe des LAG derniers sauts : aucune allocation par saut.
         self.previous[self.head] = levels;
         self.head = (self.head + 1) % LAG;
@@ -124,7 +147,7 @@ impl BeatDetector {
 
         self.since_onset = self.since_onset.saturating_add(1);
         let onset = top > MIN_LEVEL_DB
-            && flux > med + k * mad + FLOOR_DB
+            && flux > med + k * mad + floor_db(k)
             && self.since_onset >= self.refractory_hops;
         if onset {
             self.since_onset = 0;

@@ -74,3 +74,38 @@ fn higher_sensitivity_finds_more_onsets_on_soft_kicks() {
     let (soft, strict) = (after(&onsets(&x, 1.0), 1.0), after(&onsets(&x, 3.0), 1.0));
     assert!(soft >= strict, "k=1 : {soft}, k=3 : {strict}");
 }
+
+/// k du seuil pour une sensibilité donnée (même formule que l'analyseur).
+fn k_for(sensitivity: f32) -> f32 {
+    psb_core::AnalysisSettings {
+        sensitivity,
+        ..Default::default()
+    }
+    .k_beat()
+}
+
+/// Kicks à 128 BPM de plus en plus faibles (−6 à −30 dB, 3 s par palier) sur une ligne de
+/// basse continue : plus la sensibilité est haute, plus les kicks faibles sont comptés.
+fn fading_kicks_over_bass_line() -> Vec<f32> {
+    let g = Gen::new(SR);
+    let mut kicks = Vec::new();
+    for db in [-6.0f32, -12.0, -18.0, -24.0, -30.0] {
+        let mut part = g.kicks(128.0, 3.0, 0.6);
+        gain_db(&mut part, db);
+        kicks.extend(part);
+    }
+    let secs = kicks.len() as f32 / SR as f32;
+    mix(&[&kicks, &g.sine(55.0, secs, 0.3)])
+}
+
+#[test]
+fn sensitivity_increases_onsets() {
+    let x = fading_kicks_over_bass_line();
+    let count = |s: f32| after(&onsets(&x, k_for(s)), 1.0);
+    let (low, mid, high) = (count(0.2), count(0.5), count(0.8));
+    assert!(
+        low <= mid && mid <= high,
+        "0.2 : {low}, 0.5 : {mid}, 0.8 : {high}"
+    );
+    assert!(high >= low + 3, "0.2 : {low}, 0.8 : {high}");
+}

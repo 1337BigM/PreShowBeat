@@ -1,6 +1,7 @@
 //! psb-replay : rejoue des WAV ou des traces `.psbtrace` dans psb-core et rapporte les drops.
 //! Outil de développement (ligne de commande), non distribué aux utilisateurs.
 
+mod beats;
 mod reference;
 
 use std::fs::File;
@@ -13,7 +14,7 @@ use psb_core::{
     AnalysisFrame, AnalysisSettings, Analyzer, HOP, N_BANDS, TraceHeader, TraceReader, TraceRecord,
     TraceWriter, downmix_interleaved,
 };
-use reference::{ReferenceTrack, TrackReport, Verdict};
+use reference::{DropKind, ReferenceTrack, TrackReport, Verdict};
 
 #[derive(Parser)]
 #[command(about = "Rejoue des WAV ou des traces dans le cœur d'analyse PreShowBeat")]
@@ -45,6 +46,10 @@ struct Args {
     /// Balaye les réglages (exige --expect) et indique la meilleure combinaison
     #[arg(long, requires = "expect")]
     sweep: bool,
+    /// Rapport de beats (exige --expect) : onsets et plus long silence dans les 20 s qui
+    /// suivent chaque drop important, aux sensibilités 0,2, 0,5 et 0,8
+    #[arg(long, requires = "expect")]
+    beats: bool,
 }
 
 /// Début d'un morceau dans une trace.
@@ -352,6 +357,52 @@ fn sweep(refs: &[ReferenceTrack], inputs: &[PathBuf], smoothing: f32) -> Result<
     Ok(())
 }
 
+/// Durée observée après chaque drop important.
+const BEAT_WINDOW_MS: u64 = 20_000;
+
+/// Fenêtres `[drop, drop + 20 s]` des drops importants, bornées à la fin du morceau.
+fn beat_windows(refs: &[ReferenceTrack], segments: &[Segment]) -> Vec<(u64, u64)> {
+    let mut windows = Vec::new();
+    for (i, seg) in segments.iter().enumerate() {
+        let end = segments.get(i + 1).map_or(u64::MAX, |s| s.start_ms);
+        let Some(track) = reference::find_track(refs, &seg.title, &seg.artist) else {
+            continue;
+        };
+        for d in track.drops.iter().filter(|d| d.kind == DropKind::Major) {
+            let at = seg.start_ms + (d.at_s * 1000.0) as u64;
+            windows.push((at, (at + BEAT_WINDOW_MS).min(end)));
+        }
+    }
+    windows
+}
+
+fn beats(
+    refs: &[ReferenceTrack],
+    inputs: &[PathBuf],
+    base: AnalysisSettings,
+) -> Result<(), String> {
+    for input in inputs {
+        println!("\n== {} ==", short(input));
+        for sensitivity in [0.2f32, 0.5, 0.8] {
+            let settings = AnalysisSettings {
+                sensitivity,
+                ..base
+            };
+            let (frames, segments) = run_trace(input, settings)?;
+            let windows = beat_windows(refs, &segments);
+            let r = beats::beat_report(&frames, &windows);
+            let total = frames.iter().filter(|f| f.beat >= 1.0).count();
+            println!(
+                "sens={sensitivity:.1}  fenêtres {}  onsets {:4}  plus long silence {:5.1} s  (onsets sur toute la trace : {total})",
+                windows.len(),
+                r.onsets,
+                r.longest_gap_ms as f32 / 1000.0
+            );
+        }
+    }
+    Ok(())
+}
+
 fn load_refs(path: &Path) -> Result<Vec<ReferenceTrack>, String> {
     std::fs::read_to_string(path)
         .map_err(|e| e.to_string())
@@ -408,6 +459,12 @@ fn main() -> ExitCode {
         Ok(r) => r,
         Err(e) => return usage(&format!("fichier d'attentes invalide : {e}")),
     };
+    if args.beats {
+        return match beats(&refs.unwrap_or_default(), &args.inputs, settings) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => usage(&format!("erreur : {e}")),
+        };
+    }
     if args.sweep {
         return match sweep(&refs.unwrap_or_default(), &args.inputs, settings.smoothing) {
             Ok(()) => ExitCode::SUCCESS,
