@@ -109,3 +109,38 @@ test("état du compte à rebours affiché dans l'UI", () => {
   assert.equal(countdownStatus(running, 96_000), "Terminé");
   assert.equal(countdownStatus({ state: "finished", endsAt: 0, totalMs: 60_000 }, 0), "Terminé");
 });
+
+test("flush envoie tout de suite l'appel en attente, une seule fois", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const calls: number[] = [];
+    const f = debounce((v: number) => {
+      calls.push(v);
+      return v * 2;
+    }, 300);
+    f(5);
+    assert.equal(f.flush(), 10);
+    assert.deepEqual(calls, [5]);
+    mock.timers.tick(300);
+    assert.deepEqual(calls, [5]);
+    assert.equal(f.flush(), undefined);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("un debounce par champ : le titre n'est pas écrasé par le texte de fin", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const sent: string[] = [];
+    const title = debounce((v: string) => sent.push(`title:${v}`), 300);
+    const end = debounce((v: string) => sent.push(`end:${v}`), 300);
+    title("Live");
+    mock.timers.tick(100);
+    end("Go");
+    mock.timers.tick(300);
+    assert.deepEqual(sent.sort(), ["end:Go", "title:Live"]);
+  } finally {
+    mock.timers.reset();
+  }
+});

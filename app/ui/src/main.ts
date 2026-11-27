@@ -182,26 +182,34 @@ for (const el of colors) {
 }
 
 const send = (patch: Parameters<typeof api.updateSettings>[0]) => api.updateSettings(patch).catch(report);
-const sendText = debounce((key: "title_text" | "end_text", value: string) => send(textPatch(key, value)), 300);
+// Un envoi différé par champ : taper le titre puis le texte de fin n'en perd aucun.
+const sendTitle = debounce((value: string) => send(textPatch("title_text", value)), 300);
+const sendEnd = debounce((value: string) => send(textPatch("end_text", value)), 300);
 
 layoutSel.addEventListener("change", () => send(layoutPatch(layoutSel.value as "circle" | "bottom")));
 idleSel.addEventListener("change", () => send(idlePatch(idleSel.value as "ambient" | "transparent")));
-titleInput.addEventListener("input", () => sendText("title_text", titleInput.value));
-endInput.addEventListener("input", () => sendText("end_text", endInput.value));
+titleInput.addEventListener("input", () => sendTitle(titleInput.value));
+endInput.addEventListener("input", () => sendEnd(endInput.value));
+// Perte du focus : la saisie en attente part avant que la réponse `settings` ne réécrive le champ.
+titleInput.addEventListener("blur", () => void sendTitle.flush());
+endInput.addEventListener("blur", () => void sendEnd.flush());
 
-const sendDuration = debounce(() => {
+const sendDuration = debounce(async () => {
   const secs = parseDuration(durationInput.value);
   if (secs === null) notify("Durée attendue au format mm:ss (ex. 02:00).");
-  else send(countdownPatch(secs));
+  else await send(countdownPatch(secs));
 }, 300);
 durationInput.addEventListener("input", sendDuration);
 durationInput.addEventListener("blur", () => {
+  void sendDuration.flush();
   // Valeur bornée par l'app (10 s à 60 min) : la réponse `settings` réaffiche la valeur retenue.
   const secs = parseDuration(durationInput.value);
   if (secs !== null) durationInput.value = formatDuration(Math.min(3600, Math.max(10, secs)));
 });
 
-$("#countdown-start").addEventListener("click", () => {
+$("#countdown-start").addEventListener("click", async () => {
+  // Durée tapée juste avant le clic : elle est enregistrée avant le lancement.
+  await sendDuration.flush();
   api.startCountdown().catch(report);
 });
 $("#countdown-reset").addEventListener("click", () => {

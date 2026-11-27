@@ -111,13 +111,29 @@ export function formatDuration(secs: number): string {
   return `${pad(Math.floor(secs / 60))}:${pad(secs % 60)}`;
 }
 
+export interface Debounced<A extends unknown[], R> {
+  (...a: A): void;
+  /** Exécute tout de suite l'appel en attente (avant un clic, à la perte du focus). */
+  flush(): R | undefined;
+}
+
 /** Appelle `fn` une seule fois, `ms` après le dernier appel (frappe au clavier). */
-export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
+export function debounce<A extends unknown[], R>(fn: (...a: A) => R, ms: number): Debounced<A, R> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return (...a: A) => {
+  let pending: A | null = null;
+  const run = (): R | undefined => {
     clearTimeout(timer);
-    timer = setTimeout(() => fn(...a), ms);
+    if (!pending) return undefined;
+    const args = pending;
+    pending = null;
+    return fn(...args);
   };
+  const call = (...a: A) => {
+    pending = a;
+    clearTimeout(timer);
+    timer = setTimeout(run, ms);
+  };
+  return Object.assign(call, { flush: run });
 }
 
 /** Compte à rebours vu par l'UI (fin calculée sur l'horloge locale). */
