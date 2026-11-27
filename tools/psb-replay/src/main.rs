@@ -41,7 +41,14 @@ struct Segment {
 }
 
 fn fmt_time(ms: u64) -> String {
-    format!("{:02}:{:04.1}", ms / 60_000, (ms % 60_000) as f32 / 1000.0)
+    // Arrondi au dixième avant le découpage : 59,96 s s'affiche 01:00.0, jamais 00:60.0.
+    let tenths = (ms + 50) / 100;
+    format!(
+        "{:02}:{:02}.{}",
+        tenths / 600,
+        (tenths % 600) / 10,
+        tenths % 10
+    )
 }
 
 fn is_trace(path: &Path) -> std::io::Result<bool> {
@@ -236,4 +243,15 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fmt_time;
+
+    #[test]
+    fn fmt_time_never_shows_60_seconds() {
+        assert_eq!(fmt_time(59_960), "01:00.0");
+        assert_eq!(fmt_time(28_340), "00:28.3");
+    }
 }

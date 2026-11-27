@@ -156,3 +156,23 @@ fn rate_is_about_25_kb_per_second() {
     let len = w.finish().unwrap().len();
     assert!((230_000..=260_000).contains(&len), "{len} octets");
 }
+
+#[test]
+fn rejects_zero_sample_rate_and_foreign_hop() {
+    for h in [
+        TraceHeader {
+            sample_rate: 0,
+            ..header()
+        },
+        TraceHeader {
+            hop: 256,
+            ..header()
+        },
+    ] {
+        let bytes = TraceWriter::new(Vec::new(), &h).unwrap().finish().unwrap();
+        assert!(
+            matches!(read_all(&bytes), Err(TraceError::BadHeader)),
+            "{h:?}"
+        );
+    }
+}

@@ -54,6 +54,8 @@ pub struct DropDetector {
     silent_now: bool,
     /// Après un abandon de Breakdown : pas de réarmement avant le retour des basses.
     rearm_blocked: bool,
+    /// Sauts intégrés aux moyennes depuis la dernière remise à zéro.
+    samples: u32,
     b_s: f32,
     b_m: f32,
     e_s: f32,
@@ -83,6 +85,7 @@ impl DropDetector {
             gap_hops: 0,
             silent_now: false,
             rearm_blocked: false,
+            samples: 0,
             b_s: 0.0,
             b_m: 0.0,
             e_s: 0.0,
@@ -101,6 +104,7 @@ impl DropDetector {
     }
 
     fn reset_history(&mut self) {
+        self.samples = 0;
         self.b_s = 0.0;
         self.b_m = 0.0;
         self.e_s = 0.0;
@@ -122,6 +126,15 @@ impl DropDetector {
     pub fn on_track_changed(&mut self) {
         self.reset_history();
         self.enter(DetectorState::WarmUp);
+    }
+
+    /// Rapport E_s / E_l (diagnostic) ; 1.0 tant que E_l est nul.
+    pub fn energy_ratio(&self) -> f32 {
+        if self.e_l > 0.0 {
+            self.e_s / self.e_l
+        } else {
+            1.0
+        }
     }
 
     /// État courant.
@@ -230,12 +243,18 @@ impl DropDetector {
         let total: f32 = raw.energies.iter().sum();
         let power = raw.rms * raw.rms;
         let h = self.hop_secs;
-        self.b_s += coef(h, TAU_B_S) * (bass - self.b_s);
-        self.b_m += coef(h, TAU_B_M) * (bass - self.b_m);
-        self.e_s += coef(h, TAU_E_S) * (power - self.e_s);
-        self.e_l += coef(h, TAU_E_L) * (power - self.e_l);
         let share = if total > 0.0 { bass / total } else { 0.0 };
-        self.share += coef(h, TAU_E_L) * (share - self.share);
+        // Moyennes exponentielles corrigées du biais de démarrage : tant que l'historique
+        // est plus court que τ, c'est la moyenne cumulée (sinon E_l part de 0 et la
+        // garde E_s/E_l est acquise d'office en début de morceau).
+        self.samples = self.samples.saturating_add(1);
+        let warm = 1.0 / self.samples as f32;
+        let c = |tau: f32| coef(h, tau).max(warm);
+        self.b_s += c(TAU_B_S) * (bass - self.b_s);
+        self.b_m += c(TAU_B_M) * (bass - self.b_m);
+        self.e_s += c(TAU_E_S) * (power - self.e_s);
+        self.e_l += c(TAU_E_L) * (power - self.e_l);
+        self.share += c(TAU_E_L) * (share - self.share);
 
         self.since_sample += 1;
         if self.since_sample >= B_REF_EVERY_HOPS || self.ring.is_empty() {

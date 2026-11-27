@@ -11,7 +11,7 @@
 
 use std::io::{self, Read, Write};
 
-use crate::bands::N_BANDS;
+use crate::bands::{HOP, N_BANDS};
 use crate::spectrum::RawBands;
 
 const MAGIC: &[u8; 4] = b"PSBT";
@@ -49,6 +49,8 @@ pub enum TraceError {
     UnsupportedVersion(u16),
     #[error("trace à {0} bandes, {N_BANDS} attendues")]
     BandCountMismatch(u16),
+    #[error("en-tête de trace invalide (fréquence nulle ou pas d'analyse ≠ {HOP})")]
+    BadHeader,
     #[error("trace tronquée")]
     Truncated,
     #[error("enregistrement inconnu (tag {0})")]
@@ -147,6 +149,9 @@ impl<R: Read> TraceReader<R> {
         let sample_rate = u32::from_le_bytes(read_array(&mut r)?);
         let hop = u32::from_le_bytes(read_array(&mut r)?);
         let n_bands = u16::from_le_bytes(read_array(&mut r)?);
+        if sample_rate == 0 || hop as usize != HOP {
+            return Err(TraceError::BadHeader);
+        }
         if n_bands as usize != N_BANDS {
             return Err(TraceError::BandCountMismatch(n_bands));
         }

@@ -17,6 +17,8 @@ const REFRACTORY_S: f32 = 0.1;
 const PULSE_TAU_S: f32 = 0.06;
 /// Nombre de sauts précédents dont on prend le maximum comme référence.
 const LAG: usize = 3;
+/// Nombre maximal de bandes de basses suivies (5 à 48 kHz).
+const MAX_BASS_BANDS: usize = 16;
 /// Seuil plancher (dB cumulés) au-dessus de médiane + k·MAD.
 const FLOOR_DB: f32 = 22.0;
 /// Plancher relatif : une bande à plus de 50 dB sous la plus forte est ignorée.
@@ -32,7 +34,9 @@ pub struct BeatOut {
 }
 
 pub struct BeatDetector {
-    previous: VecDeque<Vec<f32>>,
+    previous: [[f32; MAX_BASS_BANDS]; LAG],
+    head: usize,
+    filled: usize,
     history: VecDeque<f32>,
     capacity: usize,
     refractory_hops: u32,
@@ -57,7 +61,9 @@ impl BeatDetector {
     pub fn new(hop_secs: f32) -> Self {
         let capacity = (HISTORY_S / hop_secs).round() as usize;
         BeatDetector {
-            previous: VecDeque::with_capacity(LAG + 1),
+            previous: [[0.0; MAX_BASS_BANDS]; LAG],
+            head: 0,
+            filled: 0,
             history: VecDeque::with_capacity(capacity),
             capacity,
             refractory_hops: (REFRACTORY_S / hop_secs).ceil() as u32,
@@ -84,27 +90,27 @@ impl BeatDetector {
             *l = 10.0 * e.max(1e-15).log10();
         }
         let top = all.iter().copied().fold(f32::MIN, f32::max);
-        let levels: Vec<f32> = all[layout.indices_between(30.0, 150.0)]
-            .iter()
-            .map(|&l| l.max(top - RELATIVE_FLOOR_DB))
-            .collect();
+        let range = layout.indices_between(30.0, 150.0);
+        let n = range.len().min(MAX_BASS_BANDS);
+        let mut levels = [0.0f32; MAX_BASS_BANDS];
+        for (dst, &l) in levels.iter_mut().zip(all[range].iter()) {
+            *dst = l.max(top - RELATIVE_FLOOR_DB);
+        }
 
-        let flux = if self.previous.len() == LAG {
-            levels
-                .iter()
-                .enumerate()
-                .map(|(b, &l)| {
+        let flux = if self.filled == LAG {
+            (0..n)
+                .map(|b| {
                     let reference = self.previous.iter().map(|p| p[b]).fold(f32::MIN, f32::max);
-                    (l - reference).max(0.0)
+                    (levels[b] - reference).max(0.0)
                 })
                 .sum()
         } else {
             0.0
         };
-        self.previous.push_back(levels);
-        if self.previous.len() > LAG {
-            self.previous.pop_front();
-        }
+        // Anneau fixe des LAG derniers sauts : aucune allocation par saut.
+        self.previous[self.head] = levels;
+        self.head = (self.head + 1) % LAG;
+        self.filled = (self.filled + 1).min(LAG);
 
         self.scratch.clear();
         self.scratch.extend(self.history.iter().copied());

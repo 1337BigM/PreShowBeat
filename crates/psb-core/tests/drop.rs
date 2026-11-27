@@ -178,3 +178,26 @@ fn short_gap_before_drop_still_drops() {
     ]);
     assert_one_drop_near(&run(&x, &[]), 28.8);
 }
+
+#[test]
+fn energy_ratio_is_neutral_on_steady_music_after_reset() {
+    use psb_core::{BeatDetector, DropDetector, HOP, SpectrumAnalyzer};
+    let hop_secs = HOP as f32 / SR as f32;
+    let mut spec = SpectrumAnalyzer::new(SR);
+    let layout = spec.layout().clone();
+    let mut beat = BeatDetector::new(hop_secs);
+    let mut drop = DropDetector::new(hop_secs);
+    drop.on_track_changed();
+    let mut ratio_at_6s = None;
+    let mut hop = 0usize;
+    spec.push(&Gen::new(SR).edm_verse(10.0), |raw| {
+        let b = beat.process(raw, &layout, 2.0);
+        drop.process(0, raw, &layout, &b, 1.46);
+        hop += 1;
+        if hop == (6.0 / hop_secs) as usize {
+            ratio_at_6s = Some(drop.energy_ratio());
+        }
+    });
+    let r = ratio_at_6s.unwrap();
+    assert!((0.8..=1.25).contains(&r), "E_s/E_l à 6 s = {r}");
+}
