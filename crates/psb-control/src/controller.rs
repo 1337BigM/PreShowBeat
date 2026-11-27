@@ -1,0 +1,247 @@
+//! Contrôleur de l'application : une source capturée à la fois, réglages, arrêt.
+//!
+//! Le rappel du moteur ne partage rien avec le contrôleur (ni verrou ni référence) : arrêter
+//! un moteur, ce qui joint son thread d'analyse, ne peut donc pas interbloquer.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use psb_audio::{AudioError, CaptureStatus, MediaEvent, SourceId};
+use psb_core::{Settings, SettingsPatch};
+use psb_engine::{EngineConfig, EngineError, EngineEvent, EngineHandle, EngineWarning};
+use psb_server::ServerHandle;
+use psb_server::protocol::CaptureState;
+use serde::Serialize;
+
+use crate::persist::{LoadOutcome, Persisted, Saver};
+use crate::platform::{Platform, SourceView, startup_source, visible_sources};
+
+/// Information destinée à l'utilisateur ; le texte est formaté par l'app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    Engine(EngineWarning),
+    TrackChanged {
+        title: String,
+        artist: String,
+    },
+    CaptureFailed(String),
+    /// Réglages illisibles au démarrage : valeurs par défaut.
+    SettingsRecovered,
+}
+
+/// État de l'app pour l'UI.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub settings: Settings,
+    /// Source courante, ou à défaut la dernière choisie (forme texte).
+    pub source: Option<String>,
+    pub source_label: Option<String>,
+    pub capture: CaptureState,
+    pub overlay_url: String,
+    pub app_capture_supported: bool,
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum ControlError {
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    #[error(transparent)]
+    Audio(#[from] AudioError),
+    #[error("enregistrement des réglages : {0}")]
+    Save(#[from] std::io::Error),
+}
+
+type NoticeSink = Arc<dyn Fn(Notice) + Send + Sync>;
+
+pub struct Controller {
+    platform: Arc<dyn Platform>,
+    server: Arc<ServerHandle>,
+    persisted: Persisted,
+    saver: Saver,
+    on_notice: NoticeSink,
+    engine: Option<EngineHandle>,
+    source: Option<(SourceId, String)>,
+    /// Incrémentée à chaque démarrage ou arrêt : les statuts d'un moteur périmé sont ignorés.
+    generation: Arc<AtomicU64>,
+}
+
+impl Controller {
+    pub fn new(
+        platform: Arc<dyn Platform>,
+        server: Arc<ServerHandle>,
+        persisted: Persisted,
+        outcome: LoadOutcome,
+        saver: Saver,
+        on_notice: NoticeSink,
+    ) -> Self {
+        server.publish_settings(&persisted.settings);
+        if outcome == LoadOutcome::Recovered {
+            on_notice(Notice::SettingsRecovered);
+        }
+        Controller {
+            platform,
+            server,
+            persisted,
+            saver,
+            on_notice,
+            engine: None,
+            source: None,
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let (source, source_label) = match &self.source {
+            Some((id, label)) => (Some(id.to_arg()), Some(label.clone())),
+            None => (
+                self.persisted.last_source.as_ref().map(SourceId::to_arg),
+                None,
+            ),
+        };
+        Snapshot {
+            settings: self.persisted.settings.clone(),
+            source,
+            source_label,
+            capture: self.server.status().capture,
+            overlay_url: self.server.overlay_url(),
+            app_capture_supported: self.platform.supports_app_capture(),
+        }
+    }
+
+    pub fn list_sources(&self) -> Result<Vec<SourceView>, ControlError> {
+        Ok(visible_sources(
+            self.platform.list_sources()?,
+            self.platform.supports_app_capture(),
+        ))
+    }
+
+    /// Relance la dernière source si elle est disponible ; sinon l'utilisateur choisit.
+    pub fn auto_start(&mut self) -> Result<Option<SourceId>, ControlError> {
+        let sources = self.platform.list_sources()?;
+        let Some(id) = startup_source(
+            self.persisted.last_source.as_ref(),
+            &sources,
+            self.platform.supports_app_capture(),
+        ) else {
+            return Ok(None);
+        };
+        self.select_source(id.clone())?;
+        Ok(Some(id))
+    }
+
+    pub fn select_source(&mut self, id: SourceId) -> Result<(), ControlError> {
+        self.stop_engine()?;
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let label = self.label_for(&id);
+        // Avant le démarrage : les statuts émis ensuite par la capture font foi.
+        self.server
+            .set_capture(CaptureState::Starting, Some(label.clone()));
+        match self.start_engine(&id, &label, generation) {
+            Ok(engine) => {
+                self.engine = Some(engine);
+                self.source = Some((id.clone(), label));
+                self.persisted.last_source = Some(id);
+                self.saver.save(self.persisted.clone());
+                Ok(())
+            }
+            Err(e) => {
+                self.server.set_capture(CaptureState::Stopped, None);
+                (self.on_notice)(Notice::CaptureFailed(e.to_string()));
+                Err(e)
+            }
+        }
+    }
+
+    pub fn stop_capture(&mut self) -> Result<(), ControlError> {
+        let r = self.stop_engine();
+        self.server.set_capture(CaptureState::Stopped, None);
+        r
+    }
+
+    pub fn update_settings(&mut self, patch: &SettingsPatch) -> Settings {
+        let next = self.persisted.settings.apply(patch);
+        if next.analysis != self.persisted.settings.analysis
+            && let Some(engine) = &self.engine
+        {
+            engine.set_settings(next.analysis);
+        }
+        self.persisted.settings = next.clone();
+        self.server.publish_settings(&next);
+        self.saver.save(self.persisted.clone());
+        next
+    }
+
+    /// Arrête la capture et écrit les réglages en attente ; le serveur reste à l'appelant.
+    pub fn shutdown(mut self) -> Result<(), ControlError> {
+        let engine = self.stop_engine();
+        self.server.set_capture(CaptureState::Stopped, None);
+        let saved = self.saver.finish();
+        engine?;
+        Ok(saved?)
+    }
+
+    fn stop_engine(&mut self) -> Result<(), ControlError> {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.source = None;
+        match self.engine.take() {
+            Some(engine) => Ok(engine.stop()?),
+            None => Ok(()),
+        }
+    }
+
+    fn label_for(&self, id: &SourceId) -> String {
+        self.platform
+            .list_sources()
+            .ok()
+            .and_then(|list| list.into_iter().find(|s| &s.id == id))
+            .map_or_else(|| id.label_hint(), |s| s.label)
+    }
+
+    fn start_engine(
+        &self,
+        id: &SourceId,
+        label: &str,
+        generation: u64,
+    ) -> Result<EngineHandle, ControlError> {
+        let media = match id {
+            SourceId::App { .. } => self.platform.media(),
+            SourceId::System { .. } => None,
+        };
+        let (server, current, notice, label) = (
+            self.server.clone(),
+            self.generation.clone(),
+            self.on_notice.clone(),
+            label.to_string(),
+        );
+        let on_event = Box::new(move |e: EngineEvent| {
+            if current.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            match e {
+                EngineEvent::Frame(f) => server.publish_frame(&f),
+                EngineEvent::Capture(s) => {
+                    let state = match s {
+                        CaptureStatus::Running | CaptureStatus::Reattached => CaptureState::Running,
+                        CaptureStatus::SourceLost => CaptureState::Lost,
+                    };
+                    server.set_capture(state, Some(label.clone()));
+                }
+                EngineEvent::Media(MediaEvent::TrackChanged { title, artist, .. }) => {
+                    notice(Notice::TrackChanged { title, artist })
+                }
+                EngineEvent::Media(_) => {}
+                EngineEvent::Warning(w) => notice(Notice::Engine(w)),
+            }
+        });
+        Ok(psb_engine::start(
+            self.platform.backend()?,
+            media,
+            EngineConfig {
+                source: id.clone(),
+                settings: self.persisted.settings.analysis,
+                trace: None,
+            },
+            on_event,
+        )?)
+    }
+}

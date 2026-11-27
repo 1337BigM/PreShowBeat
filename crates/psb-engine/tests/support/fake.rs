@@ -45,6 +45,8 @@ pub struct FakeBackend {
     /// Statuts et discontinuités signalés après le dernier bloc.
     tail_statuses: Vec<CaptureStatus>,
     tail_discontinuities: u32,
+    /// Premier statut signalé au démarrage.
+    first_status: CaptureStatus,
     /// Vrai quand tous les blocs ont été poussés.
     pub done: Arc<AtomicBool>,
 }
@@ -60,6 +62,7 @@ impl FakeBackend {
             thread: None,
             tail_statuses: Vec::new(),
             tail_discontinuities: 0,
+            first_status: CaptureStatus::Running,
             done: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -76,6 +79,17 @@ impl FakeBackend {
     pub fn unpaced(mut self) -> Self {
         self.pace = None;
         self
+    }
+    /// Premier statut signalé au démarrage (par défaut `Running`). Utilisé par psb-control.
+    #[allow(dead_code)]
+    pub fn starting_with(mut self, status: CaptureStatus) -> Self {
+        self.first_status = status;
+        self
+    }
+    /// Drapeau levé par `stop()`. Utilisé par psb-control.
+    #[allow(dead_code)]
+    pub fn stopped(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
     }
 }
 
@@ -102,8 +116,9 @@ impl AudioBackend for FakeBackend {
         schedule.sort_by(|a, b| a.0.total_cmp(&b.0));
         let tail_statuses = std::mem::take(&mut self.tail_statuses);
         let tail_discontinuities = self.tail_discontinuities;
+        let first_status = self.first_status.clone();
         self.thread = Some(std::thread::spawn(move || {
-            sink.on_status(CaptureStatus::Running);
+            sink.on_status(first_status);
             let ch = format.channels as usize;
             let mut next = 0;
             for (i, block) in samples.chunks(480 * ch).enumerate() {

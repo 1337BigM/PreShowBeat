@@ -1,6 +1,10 @@
 //! Orchestration de l'application PreShowBeat, indépendante de Tauri et du DOM :
 //! persistance des réglages, choix et changement de source, arrêt propre.
 
+mod controller;
 mod persist;
+mod platform;
 
+pub use controller::*;
 pub use persist::*;
+pub use platform::*;

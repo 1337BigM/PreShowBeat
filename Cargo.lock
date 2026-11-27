@@ -747,11 +747,16 @@ dependencies = [
 name = "psb-control"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "psb-audio",
  "psb-core",
+ "psb-engine",
+ "psb-server",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
+ "tokio-tungstenite 0.28.0",
 ]
 
 [[package]]

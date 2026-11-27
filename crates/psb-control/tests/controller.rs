@@ -1,0 +1,456 @@
+#[allow(dead_code)]
+#[path = "../../psb-engine/tests/support/fake.rs"]
+mod fake;
+#[path = "../../psb-core/tests/support/mod.rs"]
+mod support;
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use fake::FakeBackend;
+use futures_util::{SinkExt, StreamExt};
+use psb_audio::{
+    AudioBackend, AudioError, CaptureFormat, CaptureStatus, MediaEvents, SourceId, SourceInfo,
+};
+use psb_control::{
+    Controller, LoadOutcome, MemoryStore, Notice, Persisted, Platform, Saver, startup_source,
+    visible_sources,
+};
+use psb_core::{AnalysisPatch, Settings, SettingsPatch};
+use psb_server::protocol::CaptureState;
+use psb_server::{Asset, MemoryAssets, ServerConfig, ServerHandle};
+use support::{Gen, SR};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+type Make = Box<dyn Fn() -> Result<FakeBackend, AudioError> + Send + Sync>;
+
+const STEREO_48K: CaptureFormat = CaptureFormat {
+    sample_rate: 48_000,
+    channels: 2,
+};
+
+fn app(exe: &str, active: bool) -> SourceInfo {
+    SourceInfo {
+        id: SourceId::App { exe: exe.into() },
+        label: exe.trim_end_matches(".exe").into(),
+        active,
+    }
+}
+
+fn system() -> SourceInfo {
+    SourceInfo {
+        id: SourceId::System { device_id: None },
+        label: "Sortie par défaut".into(),
+        active: true,
+    }
+}
+
+fn verse(secs: f32) -> FakeBackend {
+    let mono = Gen::new(SR).edm_verse(secs);
+    FakeBackend::new(STEREO_48K, mono.iter().flat_map(|&s| [s, s]).collect())
+}
+
+struct FakePlatform {
+    sources: Vec<SourceInfo>,
+    app_capture: bool,
+    make: Make,
+    stops: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+}
+
+impl Platform for FakePlatform {
+    fn list_sources(&self) -> Result<Vec<SourceInfo>, AudioError> {
+        Ok(self.sources.clone())
+    }
+    fn supports_app_capture(&self) -> bool {
+        self.app_capture
+    }
+    fn backend(&self) -> Result<Box<dyn AudioBackend>, AudioError> {
+        let b = (self.make)()?;
+        self.stops.lock().unwrap().push(b.stopped());
+        Ok(Box::new(b))
+    }
+    fn media(&self) -> Option<Box<dyn MediaEvents>> {
+        None
+    }
+}
+
+struct Rig {
+    rt: tokio::runtime::Runtime,
+    server: Arc<ServerHandle>,
+    store: MemoryStore,
+    notices: Arc<Mutex<Vec<Notice>>>,
+    stops: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+}
+
+impl Rig {
+    fn ws(&self) -> Ws {
+        let port = self.server.port();
+        self.rt.block_on(async {
+            let (mut c, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
+                .await
+                .unwrap();
+            c.send(Message::text(r#"{"type":"hello","role":"preview"}"#))
+                .await
+                .unwrap();
+            c
+        })
+    }
+
+    /// Premier message du type demandé qui satisfait `pred`, en moins de `within`.
+    fn wait_msg(
+        &self,
+        c: &mut Ws,
+        kind: &str,
+        within: Duration,
+        pred: impl Fn(&serde_json::Value) -> bool,
+    ) -> Option<serde_json::Value> {
+        self.rt.block_on(async {
+            tokio::time::timeout(within, async {
+                loop {
+                    let Some(Ok(Message::Text(t))) = c.next().await else {
+                        continue;
+                    };
+                    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    if v["type"] == kind && pred(&v) {
+                        return v;
+                    }
+                }
+            })
+            .await
+            .ok()
+        })
+    }
+
+    fn capture(&self) -> CaptureState {
+        self.server.status().capture
+    }
+}
+
+fn rig_with(
+    sources: Vec<SourceInfo>,
+    app_capture: bool,
+    make: Make,
+    persisted: Persisted,
+    outcome: LoadOutcome,
+    save_delay: Duration,
+) -> (Rig, Controller) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mut assets = HashMap::new();
+    assets.insert(
+        "index.html".to_string(),
+        Asset {
+            bytes: Cow::Borrowed(b"<html></html>"),
+            mime: "text/html",
+        },
+    );
+    let server = Arc::new(
+        rt.block_on(psb_server::start(
+            ServerConfig {
+                ports: 0..=0,
+                assets: Arc::new(MemoryAssets(assets)),
+                allowed_origins: Vec::new(),
+            },
+            Settings::default(),
+        ))
+        .unwrap(),
+    );
+    let store = MemoryStore::default();
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let stops = Arc::new(Mutex::new(Vec::new()));
+    let platform = Arc::new(FakePlatform {
+        sources,
+        app_capture,
+        make,
+        stops: stops.clone(),
+    });
+    let sink = notices.clone();
+    let controller = Controller::new(
+        platform,
+        server.clone(),
+        persisted,
+        outcome,
+        Saver::spawn(Box::new(store.clone()), save_delay),
+        Arc::new(move |n| sink.lock().unwrap().push(n)),
+    );
+    let rig = Rig {
+        rt,
+        server,
+        store,
+        notices,
+        stops,
+    };
+    (rig, controller)
+}
+
+fn rig(make: Make) -> (Rig, Controller) {
+    rig_with(
+        vec![system(), app("A.exe", true), app("B.exe", false)],
+        true,
+        make,
+        Persisted::default(),
+        LoadOutcome::Fresh,
+        Duration::from_millis(50),
+    )
+}
+
+fn a() -> SourceId {
+    SourceId::App {
+        exe: "A.exe".into(),
+    }
+}
+
+fn b() -> SourceId {
+    SourceId::App {
+        exe: "B.exe".into(),
+    }
+}
+
+fn wait_until(within: Duration, cond: impl Fn() -> bool) -> bool {
+    let t0 = Instant::now();
+    while t0.elapsed() < within {
+        if cond() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cond()
+}
+
+#[test]
+fn startup_source_rules() {
+    let sources = [system(), app("Metrolist.exe", false)];
+    let metrolist = SourceId::App {
+        exe: "Metrolist.exe".into(),
+    };
+    assert_eq!(
+        startup_source(Some(&metrolist), &sources, true),
+        Some(metrolist.clone()),
+        "listée mais muette"
+    );
+    assert_eq!(startup_source(Some(&metrolist), &[system()], true), None);
+    assert_eq!(startup_source(Some(&metrolist), &sources, false), None);
+    let sys = SourceId::System { device_id: None };
+    assert_eq!(startup_source(Some(&sys), &[], false), Some(sys));
+    let device = SourceId::System {
+        device_id: Some("x".into()),
+    };
+    assert_eq!(startup_source(Some(&device), &sources, true), None);
+    assert_eq!(startup_source(None, &sources, true), None);
+    let shouty = SourceId::App {
+        exe: "metrolist.EXE".into(),
+    };
+    assert_eq!(
+        startup_source(Some(&shouty), &sources, true),
+        Some(metrolist)
+    );
+}
+
+#[test]
+fn windows10_lists_only_system_outputs() {
+    let all = vec![system(), app("A.exe", true)];
+    let views = visible_sources(all.clone(), false);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].id, "system");
+    assert_eq!(visible_sources(all, true)[1].id, "A.exe");
+}
+
+#[test]
+fn select_then_stop_reports_states() {
+    let (rig, mut c) = rig(Box::new(|| Ok(verse(20.0))));
+    let mut ws = rig.ws();
+    let any = Duration::from_secs(2);
+    c.select_source(a()).unwrap();
+    let st = rig.wait_msg(&mut ws, "status", any, |_| true).unwrap();
+    assert_eq!(
+        (st["capture"].as_str(), st["source"].as_str()),
+        (Some("starting"), Some("A"))
+    );
+    assert!(
+        rig.wait_msg(&mut ws, "status", any, |v| v["capture"] == "running")
+            .is_some()
+    );
+    assert_eq!(c.snapshot().source.as_deref(), Some("A.exe"));
+    c.stop_capture().unwrap();
+    assert_eq!(rig.capture(), CaptureState::Stopped);
+    assert!(rig.stops.lock().unwrap()[0].load(Ordering::Relaxed));
+}
+
+#[test]
+fn initial_source_lost_is_not_overwritten() {
+    let (rig, mut c) = rig(Box::new(|| {
+        Ok(verse(20.0).starting_with(CaptureStatus::SourceLost))
+    }));
+    c.select_source(a()).unwrap();
+    assert!(wait_until(Duration::from_millis(200), || rig.capture()
+        == CaptureState::Lost));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.capture(), CaptureState::Lost);
+}
+
+// Review Focus 1
+#[test]
+fn switching_source_keeps_overlay_fed() {
+    let (rig, mut c) = rig(Box::new(|| Ok(verse(60.0))));
+    c.select_source(a()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut ws = rig.ws();
+    let late = |v: &serde_json::Value| v["t"].as_u64().unwrap() > 5_000;
+    assert!(
+        rig.wait_msg(&mut ws, "frame", Duration::from_secs(2), late)
+            .is_some(),
+        "la source A doit déjà émettre"
+    );
+    c.select_source(b()).unwrap();
+    let early = |v: &serde_json::Value| v["t"].as_u64().unwrap() < 1_000;
+    assert!(
+        rig.wait_msg(&mut ws, "frame", Duration::from_secs(1), early)
+            .is_some(),
+        "aucune trame de la source B"
+    );
+    let st = rig.server.status();
+    assert_eq!(
+        (st.capture, st.source.as_deref()),
+        (CaptureState::Running, Some("B"))
+    );
+}
+
+// Review Focus 2
+#[test]
+fn rapid_switches_never_deadlock() {
+    let (rig, c) = rig(Box::new(|| Ok(verse(20.0))));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut c = c;
+        for i in 0..10 {
+            c.select_source(if i % 2 == 0 { a() } else { b() }).unwrap();
+        }
+        tx.send(c).unwrap();
+    });
+    let c = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("interblocage pendant les changements de source");
+    assert!(wait_until(Duration::from_secs(1), || {
+        rig.server.status().capture == CaptureState::Running
+    }));
+    std::thread::sleep(Duration::from_millis(200));
+    let st = rig.server.status();
+    assert_eq!(
+        (st.capture, st.source.as_deref()),
+        (CaptureState::Running, Some("B"))
+    );
+    let stops = rig.stops.lock().unwrap();
+    assert_eq!(stops.len(), 10);
+    assert!(
+        stops[..9].iter().all(|s| s.load(Ordering::Relaxed)),
+        "chaque moteur précédent est arrêté"
+    );
+    drop(stops);
+    c.shutdown().unwrap();
+}
+
+#[test]
+fn settings_update_reaches_engine_server_and_store() {
+    let (rig, mut c) = rig(Box::new(|| Ok(verse(20.0))));
+    let mut ws = rig.ws();
+    let patch = SettingsPatch {
+        analysis: Some(AnalysisPatch {
+            drop_threshold: Some(0.6),
+            ..Default::default()
+        }),
+        visual: None,
+    };
+    let out = c.update_settings(&patch);
+    assert_eq!(out.analysis.drop_threshold, 0.6);
+    let msg = rig
+        .wait_msg(&mut ws, "settings", Duration::from_secs(1), |_| true)
+        .unwrap();
+    assert_eq!(msg["settings"]["analysis"]["drop_threshold"], 0.6);
+    assert!(wait_until(Duration::from_secs(1), || rig.store.writes() == 1));
+    assert_eq!(
+        rig.store.last().unwrap().settings.analysis.drop_threshold,
+        0.6
+    );
+    assert_eq!(c.snapshot().settings, out);
+}
+
+#[test]
+fn start_failure_is_reported_and_state_is_stopped() {
+    let (rig, mut c) = rig(Box::new(|| {
+        Err(AudioError::Os("périphérique absent".into()))
+    }));
+    assert!(c.select_source(a()).is_err());
+    assert_eq!(rig.capture(), CaptureState::Stopped);
+    assert!(
+        rig.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| matches!(n, Notice::CaptureFailed(_)))
+    );
+}
+
+#[test]
+fn recovered_settings_emit_a_notice() {
+    let (rig, _c) = rig_with(
+        vec![system()],
+        true,
+        Box::new(|| Ok(verse(1.0))),
+        Persisted::default(),
+        LoadOutcome::Recovered,
+        Duration::from_millis(50),
+    );
+    assert_eq!(*rig.notices.lock().unwrap(), [Notice::SettingsRecovered]);
+}
+
+#[test]
+fn auto_start_uses_the_last_listed_source() {
+    let persisted = Persisted {
+        last_source: Some(b()),
+        ..Persisted::default()
+    };
+    let (rig, mut c) = rig_with(
+        vec![system(), app("A.exe", true), app("B.exe", false)],
+        true,
+        Box::new(|| Ok(verse(20.0))),
+        persisted,
+        LoadOutcome::Loaded,
+        Duration::from_millis(50),
+    );
+    assert_eq!(c.auto_start().unwrap(), Some(b()));
+    assert!(wait_until(Duration::from_secs(1), || rig.capture()
+        == CaptureState::Running));
+}
+
+// Review Focus 5
+#[test]
+fn shutdown_stops_capture_and_flushes_settings() {
+    let (rig, mut c) = rig_with(
+        vec![system(), app("A.exe", true)],
+        true,
+        Box::new(|| Ok(verse(20.0).starting_with(CaptureStatus::SourceLost))),
+        Persisted::default(),
+        LoadOutcome::Fresh,
+        Duration::from_secs(10),
+    );
+    c.select_source(a()).unwrap();
+    let patch = SettingsPatch {
+        analysis: Some(AnalysisPatch {
+            smoothing: Some(0.9),
+            ..Default::default()
+        }),
+        visual: None,
+    };
+    let expected = c.update_settings(&patch);
+    let t0 = Instant::now();
+    c.shutdown().unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(1));
+    assert!(rig.stops.lock().unwrap()[0].load(Ordering::Relaxed));
+    let last = rig.store.last().unwrap();
+    assert_eq!(last.settings, expected);
+    assert_eq!(last.last_source, Some(a()));
+}
