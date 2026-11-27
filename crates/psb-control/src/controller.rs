@@ -90,6 +90,11 @@ impl Controller {
         }
     }
 
+    /// Serveur partagé, pour que l'appelant l'arrête après [`Controller::shutdown`].
+    pub fn server(&self) -> Arc<ServerHandle> {
+        self.server.clone()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let (source, source_label) = match &self.source {
             Some((id, label)) => (Some(id.to_arg()), Some(label.clone())),

@@ -1,0 +1,23 @@
+[package]
+name = "preshowbeat"
+description = "PreShowBeat : visuels audio-réactifs pour l'écran d'intro d'un stream"
+version.workspace = true
+edition.workspace = true
+# Tauri 2.12 exige Rust 1.90.
+rust-version = "1.90"
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+psb-audio = { path = "../../crates/psb-audio" }
+psb-control = { path = "../../crates/psb-control" }
+psb-core = { path = "../../crates/psb-core" }
+psb-engine = { path = "../../crates/psb-engine" }
+psb-server = { path = "../../crates/psb-server" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# custom-protocol : l'UI est servie depuis app/ui/dist embarqué, même avec `cargo run`.
+tauri = { version = "2.12.7", features = ["custom-protocol"] }
+tauri-plugin-single-instance = "2.5.5"

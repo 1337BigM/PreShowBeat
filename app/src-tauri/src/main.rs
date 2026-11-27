@@ -1,0 +1,132 @@
+// Pas de console en version finale.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod notice;
+
+#[cfg(windows)]
+mod commands;
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("PreShowBeat ne fonctionne que sous Windows pour l'instant.");
+}
+
+#[cfg(windows)]
+fn main() {
+    app::run();
+}
+
+#[cfg(windows)]
+mod app {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use psb_control::{Controller, FileStore, Notice, Saver, WindowsPlatform, load};
+    use psb_server::ServerConfig;
+    use tauri::{Emitter, Manager, RunEvent};
+
+    use crate::commands::{self, AppState};
+    use crate::notice;
+
+    /// Origines de la WebView de l'app, autorisées sur `/ws` (UI de contrôle).
+    const WEBVIEW_ORIGINS: &[&str] = &[
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
+    ];
+    const NOTICE_EVENT: &str = "psb://notice";
+    const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+    fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = app.path().app_config_dir()?;
+        let (persisted, outcome) = load(&FileStore::new(dir.clone()));
+        let last_notice = Arc::new(Mutex::new(None));
+        let controller: commands::SharedController = Arc::new(Mutex::new(None));
+        let config = ServerConfig {
+            allowed_origins: WEBVIEW_ORIGINS.iter().map(|o| o.to_string()).collect(),
+            ..ServerConfig::default()
+        };
+        let startup_error = match tauri::async_runtime::block_on(psb_server::start(
+            config,
+            persisted.settings.clone(),
+        )) {
+            Ok(server) => {
+                let handle = app.handle().clone();
+                let last = last_notice.clone();
+                let on_notice = Arc::new(move |n: Notice| {
+                    let text = notice::text(&n);
+                    if let Ok(mut l) = last.lock() {
+                        *l = Some(text.clone());
+                    }
+                    let _ = handle.emit(NOTICE_EVENT, text);
+                });
+                *controller.lock().expect("verrou du contrôleur") = Some(Controller::new(
+                    Arc::new(WindowsPlatform),
+                    Arc::new(server),
+                    persisted,
+                    outcome,
+                    Saver::spawn(Box::new(FileStore::new(dir)), SAVE_DELAY),
+                    on_notice,
+                ));
+                // Relance de la dernière source sans retarder l'affichage de la fenêtre.
+                let ctl = controller.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Ok(mut guard) = ctl.lock()
+                        && let Some(c) = guard.as_mut()
+                    {
+                        // Un échec est signalé par une notification.
+                        let _ = c.auto_start();
+                    }
+                });
+                None
+            }
+            Err(e) => Some(e.to_string()),
+        };
+        app.manage(AppState {
+            controller,
+            startup_error,
+            last_notice,
+        });
+        Ok(())
+    }
+
+    /// Fermeture : capture arrêtée, réglages écrits, serveur arrêté.
+    fn shutdown(app: &tauri::AppHandle) {
+        let state = app.state::<AppState>();
+        let taken = state.controller.lock().ok().and_then(|mut c| c.take());
+        if let Some(c) = taken {
+            let server = c.server();
+            let _ = c.shutdown();
+            if let Ok(server) = Arc::try_unwrap(server) {
+                tauri::async_runtime::block_on(server.shutdown());
+            }
+        }
+    }
+
+    pub fn run() {
+        let app = tauri::Builder::default()
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }))
+            .setup(setup)
+            .invoke_handler(tauri::generate_handler![
+                commands::get_state,
+                commands::list_sources,
+                commands::select_source,
+                commands::stop_capture,
+                commands::update_settings,
+                commands::quit,
+            ])
+            .build(tauri::generate_context!())
+            .expect("initialisation de l'application");
+        app.run(|app, event| {
+            if let RunEvent::Exit = event {
+                shutdown(app);
+            }
+        });
+    }
+}

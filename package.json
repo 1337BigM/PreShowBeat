@@ -2,6 +2,7 @@
   "name": "preshowbeat",
   "private": true,
   "workspaces": [
-    "overlay"
+    "overlay",
+    "app/ui"
   ]
 }
