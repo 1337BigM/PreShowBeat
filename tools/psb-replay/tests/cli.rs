@@ -181,6 +181,35 @@ fn write_trace_from_wav_replays_identically() {
 }
 
 #[test]
+fn write_trace_can_be_truncated() {
+    // Le scénario classique place son drop après 20 s : coupé à 10 s, il disparaît.
+    let wav = write_wav("cut.wav", &Gen::new(SR).classic());
+    let full = temp_path("cut-full.psbtrace");
+    let cut = temp_path("cut-10s.psbtrace");
+    let w = wav.to_str().unwrap();
+    assert_eq!(replay(&[w, "--write-trace", full.to_str().unwrap()]).0, 0);
+    let (code, text) = replay(&[
+        w,
+        "--write-trace",
+        cut.to_str().unwrap(),
+        "--max-seconds",
+        "10",
+    ]);
+    assert_eq!(code, 0, "{text}");
+    let len = |p: &PathBuf| std::fs::metadata(p).unwrap().len();
+    assert!(
+        len(&cut) * 2 < len(&full),
+        "{} vs {}",
+        len(&cut),
+        len(&full)
+    );
+    let (_, from_full) = replay(&[full.to_str().unwrap()]);
+    let (_, from_cut) = replay(&[cut.to_str().unwrap()]);
+    assert!(!drop_lines(&from_full).is_empty());
+    assert!(drop_lines(&from_cut).is_empty(), "{from_cut}");
+}
+
+#[test]
 fn write_trace_can_mark_the_track_start() {
     let g = Gen::new(SR);
     let wav = write_wav(
@@ -221,7 +250,7 @@ fn sweep_reports_every_combination_and_a_best() {
     let am_trace = write_trace(
         "sweep-3am.psbtrace",
         "3am",
-        "Laszewo",
+        "Łaszewo",
         &concat(vec![
             g.edm_verse(21.0),
             g.edm_breakdown(8.0),

@@ -39,6 +39,9 @@ struct Args {
     /// Avec --write-trace : marque le début du morceau, au format "Titre|Artiste"
     #[arg(long, requires = "write_trace")]
     track: Option<String>,
+    /// Avec --write-trace : ne garde que les N premières secondes du WAV
+    #[arg(long, requires = "write_trace")]
+    max_seconds: Option<f32>,
     /// Balaye les réglages (exige --expect) et indique la meilleure combinaison
     #[arg(long, requires = "expect")]
     sweep: bool,
@@ -130,14 +133,19 @@ fn run_trace(
     Ok((frames, segments))
 }
 
-/// WAV → trace équivalente ; `track` = (titre, artiste) inséré à t = 0.
+/// WAV → trace équivalente ; `track` = (titre, artiste) inséré à t = 0 ;
+/// `max_seconds` tronque le WAV (fixtures limitées à l'horizon d'évaluation).
 fn write_trace(
     wav: &Path,
     out: &Path,
     track: Option<(&str, &str)>,
+    max_seconds: Option<f32>,
     settings: AnalysisSettings,
 ) -> Result<usize, String> {
-    let (sample_rate, mono) = load_wav(wav)?;
+    let (sample_rate, mut mono) = load_wav(wav)?;
+    if let Some(secs) = max_seconds {
+        mono.truncate((secs.max(0.0) as f64 * sample_rate as f64) as usize);
+    }
     let file = BufWriter::new(File::create(out).map_err(|e| e.to_string())?);
     let header = TraceHeader {
         sample_rate,
@@ -380,7 +388,7 @@ fn main() -> ExitCode {
             Some(Some((title, artist))) => Some((title.trim(), artist.trim())),
             Some(None) => return usage("--track attend le format \"Titre|Artiste\""),
         };
-        return match write_trace(&args.inputs[0], out, track, settings) {
+        return match write_trace(&args.inputs[0], out, track, args.max_seconds, settings) {
             Ok(hops) => {
                 println!("trace écrite : {} ({hops} sauts)", short(out));
                 ExitCode::SUCCESS

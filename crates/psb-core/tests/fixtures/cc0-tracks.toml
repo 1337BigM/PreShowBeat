@@ -1,0 +1,21 @@
+# Fixtures CC0 : « Free Rhythm Game Music Pack 1 » de Tricks & Traps, licence CC0.
+# Traces des 90 premières secondes (`psb-replay x.wav --write-trace … --max-seconds 90`),
+# instants des drops notés à l'écoute par l'auteur. Même format que reference-tracks.toml.
+
+[[track]]
+title = "Ascend"
+artist = "Tricks & Traps"
+source = "https://opengameart.org/content/free-rhythm-game-music-pack-1"
+drops = [ { at = "0:29.5", kind = "major" } ]
+
+[[track]]
+title = "Flying Temple"
+artist = "Tricks & Traps"
+source = "https://opengameart.org/content/free-rhythm-game-music-pack-1"
+drops = [ { at = "0:20.7", kind = "major" } ]
+
+[[track]]
+title = "Lost Utopia"
+artist = "Tricks & Traps"
+source = "https://opengameart.org/content/free-rhythm-game-music-pack-1"
+drops = [ { at = "1:00.5", kind = "major" } ]

@@ -11,7 +11,7 @@ drops = [ { at = "0:10", kind = "light", optional = true }, { at = "0:42", kind 
 [[track]]
 title = "Take Me (To The Moon)"
 artist = "Ian Asher"
-drops = [ { at = "0:24", kind = "major" } ]
+drops = [ { at = "0:24.8", kind = "major" }, { at = "1:09", kind = "major" } ]
 
 [[track]]
 title = "Loop"
@@ -20,5 +20,5 @@ drops = [ { at = "0:39", kind = "major" } ]
 
 [[track]]
 title = "3am"
-artist = "Laszewo"
+artist = "Łaszewo"
 drops = [ { at = "0:29", kind = "major" } ]
