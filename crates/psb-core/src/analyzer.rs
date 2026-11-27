@@ -8,6 +8,10 @@ use crate::frame::AnalysisFrame;
 use crate::settings::AnalysisSettings;
 use crate::spectrum::{RawBands, SpectrumAnalyzer};
 
+/// Borne des échantillons d'entrée (~ +18 dBFS) : le flottant WASAPI peut
+/// légitimement dépasser 1.0, seules les valeurs aberrantes sont écrêtées.
+const MAX_SAMPLE: f32 = 8.0;
+
 /// Traitement d'un saut à partir des énergies brutes (commun au direct et au rejeu de trace).
 struct FeatureStage {
     sample_rate: u32,
@@ -46,6 +50,7 @@ impl FeatureStage {
 pub struct Analyzer {
     spectrum: SpectrumAnalyzer,
     stage: FeatureStage,
+    clean: Vec<f32>,
 }
 
 impl Analyzer {
@@ -65,6 +70,7 @@ impl Analyzer {
                 drop: DropDetector::new(hop_secs),
                 hop_index: 0,
             },
+            clean: Vec::new(),
         }
     }
 
@@ -74,8 +80,17 @@ impl Analyzer {
         mono: &[f32],
         mut on_hop: impl FnMut(&RawBands, &AnalysisFrame),
     ) {
+        // Entrée assainie : non fini → 0, borné à ±MAX_SAMPLE.
+        self.clean.clear();
+        self.clean.extend(mono.iter().map(|&s| {
+            if s.is_finite() {
+                s.clamp(-MAX_SAMPLE, MAX_SAMPLE)
+            } else {
+                0.0
+            }
+        }));
         let stage = &mut self.stage;
-        self.spectrum.push(mono, |raw| {
+        self.spectrum.push(&self.clean, |raw| {
             let frame = stage.process(raw);
             on_hop(raw, &frame);
         });
