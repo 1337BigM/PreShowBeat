@@ -16,8 +16,9 @@ use psb_audio::{
     AudioBackend, AudioError, CaptureFormat, CaptureStatus, MediaEvents, SourceId, SourceInfo,
 };
 use psb_control::{
-    Controller, ControllerWorker, LoadOutcome, MemoryStore, Notice, Persisted, Platform, Saver,
-    startup_source, visible_sources,
+    ControlError, Controller, ControllerWorker, LoadOutcome, LogoStore, MAX_LOGO_BYTES,
+    MemoryLogoStore, MemoryStore, Notice, Persisted, Platform, Saver, startup_source,
+    visible_sources,
 };
 use psb_core::{AnalysisPatch, Settings, SettingsPatch};
 use psb_engine::EngineWarning;
@@ -84,6 +85,7 @@ struct Rig {
     rt: tokio::runtime::Runtime,
     server: Arc<ServerHandle>,
     store: MemoryStore,
+    logo: MemoryLogoStore,
     notices: Arc<Mutex<Vec<Notice>>>,
     stops: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
 }
@@ -140,6 +142,26 @@ fn rig_with(
     outcome: LoadOutcome,
     save_delay: Duration,
 ) -> (Rig, Controller) {
+    rig_with_logo(
+        sources,
+        app_capture,
+        make,
+        persisted,
+        outcome,
+        save_delay,
+        MemoryLogoStore::default(),
+    )
+}
+
+fn rig_with_logo(
+    sources: Vec<SourceInfo>,
+    app_capture: bool,
+    make: Make,
+    persisted: Persisted,
+    outcome: LoadOutcome,
+    save_delay: Duration,
+    logo: MemoryLogoStore,
+) -> (Rig, Controller) {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let mut assets = HashMap::new();
     assets.insert(
@@ -155,7 +177,7 @@ fn rig_with(
                 ports: 0..=0,
                 assets: Arc::new(MemoryAssets(assets)),
                 allowed_origins: Vec::new(),
-                logo: None,
+                logo: Some(Arc::new(logo.clone())),
             },
             Settings::default(),
         ))
@@ -174,6 +196,7 @@ fn rig_with(
     let controller = Controller::new(
         platform,
         server.clone(),
+        Arc::new(logo.clone()),
         persisted,
         outcome,
         Saver::spawn(Box::new(store.clone()), save_delay),
@@ -190,6 +213,7 @@ fn rig_with(
         rt,
         server,
         store,
+        logo,
         notices,
         stops,
     };
@@ -568,4 +592,124 @@ fn unreadable_settings_are_never_overwritten() {
     c.shutdown().unwrap();
     assert_eq!(rig.store.writes(), 0);
     assert_eq!(*rig.notices.lock().unwrap(), [Notice::SettingsUnreadable]);
+}
+
+// --- Image centrale et compte à rebours (J4) ---
+
+const PNG_SIG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+fn png(len: usize) -> Vec<u8> {
+    let mut v = PNG_SIG.to_vec();
+    v.resize(len.max(PNG_SIG.len()), 7);
+    v
+}
+
+fn idle_rig() -> (Rig, Controller) {
+    rig(Box::new(|| Ok(verse(20.0))))
+}
+
+#[test]
+fn set_logo_bumps_rev_and_publishes() {
+    let (rig, mut c) = idle_rig();
+    let mut ws = rig.ws();
+    let first = c.set_logo(&png(64)).unwrap();
+    assert_eq!(first.visual.logo_rev, 1);
+    assert!(rig.logo.exists());
+    let msg = rig
+        .wait_msg(&mut ws, "settings", Duration::from_secs(1), |v| {
+            v["settings"]["visual"]["logo_rev"] == 1
+        })
+        .is_some();
+    assert!(msg);
+    assert_eq!(c.set_logo(&png(80)).unwrap().visual.logo_rev, 2);
+    assert!(wait_until(Duration::from_secs(1), || {
+        rig.store
+            .last()
+            .is_some_and(|p| p.settings.visual.logo_rev == 2)
+    }));
+    assert_eq!(psb_server::LogoSource::get(&rig.logo).unwrap().len(), 80);
+}
+
+#[test]
+fn set_logo_rejects_non_png_and_oversize() {
+    let (rig, mut c) = idle_rig();
+    assert!(matches!(
+        c.set_logo(b"GIF89a-not-a-png"),
+        Err(ControlError::InvalidLogo)
+    ));
+    assert!(matches!(
+        c.set_logo(&png(MAX_LOGO_BYTES + 1)),
+        Err(ControlError::InvalidLogo)
+    ));
+    assert!(matches!(c.set_logo(&[]), Err(ControlError::InvalidLogo)));
+    assert_eq!(c.snapshot().settings.visual.logo_rev, 0);
+    assert!(!rig.logo.exists());
+    assert_eq!(
+        ControlError::InvalidLogo.to_string(),
+        "image refusée : PNG de 2 Mo au plus attendu"
+    );
+}
+
+#[test]
+fn clear_logo_resets_rev() {
+    let (rig, mut c) = idle_rig();
+    c.set_logo(&png(64)).unwrap();
+    let out = c.clear_logo().unwrap();
+    assert_eq!(out.visual.logo_rev, 0);
+    assert!(!rig.logo.exists());
+}
+
+#[test]
+fn missing_file_resets_rev_at_startup() {
+    let mut persisted = Persisted::default();
+    persisted.settings = persisted.settings.with_logo_rev(4);
+    let (rig, c) = rig_with_logo(
+        vec![system()],
+        true,
+        Box::new(|| Ok(verse(20.0))),
+        persisted,
+        LoadOutcome::Loaded,
+        Duration::from_millis(50),
+        MemoryLogoStore::default(),
+    );
+    assert_eq!(c.snapshot().settings.visual.logo_rev, 0);
+    assert!(wait_until(Duration::from_secs(1), || {
+        rig.store
+            .last()
+            .is_some_and(|p| p.settings.visual.logo_rev == 0)
+    }));
+}
+
+#[test]
+fn existing_file_keeps_rev_at_startup() {
+    let logo = MemoryLogoStore::default();
+    logo.put(&png(64)).unwrap();
+    let mut persisted = Persisted::default();
+    persisted.settings = persisted.settings.with_logo_rev(4);
+    let (_rig, c) = rig_with_logo(
+        vec![system()],
+        true,
+        Box::new(|| Ok(verse(20.0))),
+        persisted,
+        LoadOutcome::Loaded,
+        Duration::from_millis(50),
+        logo,
+    );
+    assert_eq!(c.snapshot().settings.visual.logo_rev, 4);
+}
+
+#[test]
+fn countdown_uses_settings_duration() {
+    let (rig, mut c) = idle_rig();
+    c.update_settings(&SettingsPatch {
+        visual: Some(psb_core::VisualPatch {
+            countdown_secs: Some(90),
+            ..Default::default()
+        }),
+        analysis: None,
+    });
+    c.start_countdown();
+    assert_eq!(rig.server.countdown().total_ms, 90_000);
+    c.reset_countdown();
+    assert_eq!(rig.server.countdown().total_ms, 0);
 }

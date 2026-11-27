@@ -13,6 +13,7 @@ use psb_server::ServerHandle;
 use psb_server::protocol::CaptureState;
 use serde::Serialize;
 
+use crate::logo::{LogoStore, MAX_LOGO_BYTES, is_png};
 use crate::persist::{LoadOutcome, Persisted, Saver};
 use crate::platform::{Platform, SourceView, startup_source, visible_sources};
 
@@ -51,6 +52,11 @@ pub enum ControlError {
     Audio(#[from] AudioError),
     #[error("enregistrement des réglages : {0}")]
     Save(#[from] std::io::Error),
+    #[error("image refusée : PNG de 2 Mo au plus attendu")]
+    InvalidLogo,
+    /// Le détail (qui peut contenir un chemin) n'est jamais affiché.
+    #[error("enregistrement de l'image impossible")]
+    Logo(#[source] std::io::Error),
 }
 
 type NoticeSink = Arc<dyn Fn(Notice) + Send + Sync>;
@@ -58,6 +64,7 @@ type NoticeSink = Arc<dyn Fn(Notice) + Send + Sync>;
 pub struct Controller {
     platform: Arc<dyn Platform>,
     server: Arc<ServerHandle>,
+    logo: Arc<dyn LogoStore>,
     persisted: Persisted,
     saver: Saver,
     /// Faux si le fichier existant n'a pas pu être lu : il n'est alors jamais écrasé.
@@ -73,20 +80,27 @@ impl Controller {
     pub fn new(
         platform: Arc<dyn Platform>,
         server: Arc<ServerHandle>,
-        persisted: Persisted,
+        logo: Arc<dyn LogoStore>,
+        mut persisted: Persisted,
         outcome: LoadOutcome,
         saver: Saver,
         on_notice: NoticeSink,
     ) -> Self {
+        // Image supprimée du disque pendant que l'app était fermée.
+        let logo_lost = persisted.settings.visual.logo_rev > 0 && !logo.exists();
+        if logo_lost {
+            persisted.settings = persisted.settings.with_logo_rev(0);
+        }
         server.publish_settings(&persisted.settings);
         match outcome {
             LoadOutcome::Recovered => on_notice(Notice::SettingsRecovered),
             LoadOutcome::Unreadable => on_notice(Notice::SettingsUnreadable),
             LoadOutcome::Fresh | LoadOutcome::Loaded => {}
         }
-        Controller {
+        let controller = Controller {
             platform,
             server,
+            logo,
             persisted,
             saver,
             persist: outcome != LoadOutcome::Unreadable,
@@ -94,7 +108,11 @@ impl Controller {
             engine: None,
             source: None,
             generation: Arc::new(AtomicU64::new(0)),
+        };
+        if logo_lost {
+            controller.save();
         }
+        controller
     }
 
     /// Serveur partagé, pour que l'appelant l'arrête après [`Controller::shutdown`].
@@ -180,6 +198,38 @@ impl Controller {
         {
             engine.set_settings(next.analysis);
         }
+        self.set_settings(next)
+    }
+
+    /// Enregistre une nouvelle image (PNG déjà réduit par l'UI) et en change la révision.
+    pub fn set_logo(&mut self, png: &[u8]) -> Result<Settings, ControlError> {
+        if !is_png(png) || png.len() > MAX_LOGO_BYTES {
+            return Err(ControlError::InvalidLogo);
+        }
+        self.logo.put(png).map_err(ControlError::Logo)?;
+        let rev = match self.persisted.settings.visual.logo_rev.wrapping_add(1) {
+            0 => 1,
+            r => r,
+        };
+        Ok(self.set_settings(self.persisted.settings.with_logo_rev(rev)))
+    }
+
+    pub fn clear_logo(&mut self) -> Result<Settings, ControlError> {
+        self.logo.remove().map_err(ControlError::Logo)?;
+        Ok(self.set_settings(self.persisted.settings.with_logo_rev(0)))
+    }
+
+    /// Lance (ou relance) le compte à rebours sur la durée réglée.
+    pub fn start_countdown(&self) {
+        let secs = u64::from(self.persisted.settings.visual.countdown_secs);
+        self.server.start_countdown(secs * 1000);
+    }
+
+    pub fn reset_countdown(&self) {
+        self.server.reset_countdown();
+    }
+
+    fn set_settings(&mut self, next: Settings) -> Settings {
         self.persisted.settings = next.clone();
         self.server.publish_settings(&next);
         self.save();

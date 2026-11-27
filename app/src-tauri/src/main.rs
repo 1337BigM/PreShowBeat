@@ -22,7 +22,7 @@ mod app {
     use std::time::Duration;
 
     use psb_control::{
-        Controller, ControllerWorker, FileStore, Notice, Saver, WindowsPlatform, load,
+        Controller, ControllerWorker, FileLogo, FileStore, Notice, Saver, WindowsPlatform, load,
     };
     use psb_server::ServerConfig;
     use tauri::{Emitter, Manager, RunEvent};
@@ -43,8 +43,11 @@ mod app {
         let dir = app.path().app_config_dir()?;
         let (persisted, outcome) = load(&FileStore::new(dir.clone()));
         let last_notice = Arc::new(Mutex::new(None));
+        // Une seule image : écrite par le contrôleur, lue par le serveur.
+        let logo = Arc::new(FileLogo::new(dir.clone()));
         let config = ServerConfig {
             allowed_origins: WEBVIEW_ORIGINS.iter().map(|o| o.to_string()).collect(),
+            logo: Some(logo.clone()),
             ..ServerConfig::default()
         };
         let (worker, startup_error) = match tauri::async_runtime::block_on(psb_server::start(
@@ -64,6 +67,7 @@ mod app {
                 let worker = ControllerWorker::spawn(Controller::new(
                     Arc::new(WindowsPlatform),
                     Arc::new(server),
+                    logo,
                     persisted,
                     outcome,
                     Saver::spawn(Box::new(FileStore::new(dir)), SAVE_DELAY),
