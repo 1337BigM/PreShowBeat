@@ -35,6 +35,11 @@ const BREAKDOWN_TIMEOUT_S: f32 = 30.0;
 const ENERGY_RATIO: f32 = 1.4;
 /// Le retour doit tenir cette durée avant d'être émis (daté de son début).
 const CONFIRM_S: f32 = 0.3;
+/// Retour franc (basses à plus de `FAST_BASS` fois le seuil) : confirmé dès `FAST_CONFIRM_S`,
+/// pour que l'effet tombe sur le drop. Calage J4 : vrais drops de 4,4 à 1 162 fois le seuil
+/// après 0,1 s (3am, Loop, Ascend, Flying Temple), faux retours au plus 1,33.
+const FAST_CONFIRM_S: f32 = 0.1;
+const FAST_BASS: f32 = 2.5;
 /// Pendant la confirmation, les basses peuvent pulser (kicks) mais pas retomber sous
 /// cette fraction de `B_ref` : une montée rythmée par des kicks seuls retombe entre
 /// les coups, un vrai drop apporte des basses soutenues.
@@ -284,7 +289,7 @@ impl DropDetector {
 
     /// Breakdown : un retour des basses démarre une confirmation, tenue tant que l'énergie
     /// reste haute, que les basses dominent et ne retombent pas ; émis s'il tient
-    /// `CONFIRM_S` avec un beat.
+    /// `CONFIRM_S` (`FAST_CONFIRM_S` pour un retour franc) avec un beat.
     fn breakdown(&mut self, t_ms: u64, beat: &BeatOut, ratio: f32) -> Option<DropEvent> {
         // Fin du Cooldown d'origine : l'exigence renforcée tombe.
         if self.min_strength > 0.0 && self.counter >= self.override_hops {
@@ -309,7 +314,12 @@ impl DropDetector {
             p.peak_bass = p.peak_bass.max(bass);
             let p = *p;
             let strength = p.peak_bass * self.e_s / (ENERGY_RATIO * self.e_l);
-            if p.hops >= self.hops(CONFIRM_S) && p.beat && strength >= self.min_strength {
+            let confirm_s = if p.peak_bass >= FAST_BASS {
+                FAST_CONFIRM_S
+            } else {
+                CONFIRM_S
+            };
+            if p.hops >= self.hops(confirm_s) && p.beat && strength >= self.min_strength {
                 self.last_strength = strength;
                 self.enter(DetectorState::Cooldown);
                 return Some(DropEvent {

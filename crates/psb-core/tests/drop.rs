@@ -323,3 +323,37 @@ fn reference_onset_ignores_k() {
     };
     assert_eq!(refs(1.0), refs(3.0));
 }
+
+/// Retard (ms) entre le début daté de chaque drop et la trame qui l'émet.
+fn emission_delays_ms(frames: &[psb_core::AnalysisFrame]) -> Vec<u64> {
+    frames
+        .iter()
+        .filter_map(|f| f.drop.map(|d| f.t_ms - d.t_ms))
+        .collect()
+}
+
+#[test]
+fn strong_drop_is_emitted_quickly() {
+    // Retour des basses très au-dessus du seuil (couplet calme, drop plein) : l'effet
+    // visuel part sans attendre la confirmation complète (retour de l'auteur, J4).
+    let g = Gen::new(SR);
+    let mut verse = g.edm_verse(20.0);
+    gain_db(&mut verse, -12.0);
+    let f = run(
+        &concat(vec![verse, g.edm_breakdown(8.0), g.edm_drop(10.0)]),
+        &[],
+    );
+    assert_one_drop_near(&f, 28.0);
+    let d = emission_delays_ms(&f);
+    assert!(d[0] <= 150, "émis {} ms après le retour", d[0]);
+}
+
+#[test]
+fn ordinary_drop_keeps_full_confirmation() {
+    // Garde-fou : un retour proche du seuil attend toujours la confirmation complète
+    // (sinon les montées en kicks seuls deviennent des drops).
+    let f = run(&Gen::new(SR).classic(), &[]);
+    let d = emission_delays_ms(&f);
+    assert_eq!(d.len(), 1);
+    assert!(d[0] >= 250, "émis {} ms après le retour", d[0]);
+}
