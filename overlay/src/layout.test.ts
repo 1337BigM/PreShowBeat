@@ -35,3 +35,10 @@ test("le texte reste dans le canevas", () => {
     assert.ok(g.titleY > 0 && g.titleY < 1080 && g.countdownY > 0 && g.countdownY < 1080, layout);
   }
 });
+
+test("le texte a une largeur maximale qui tient dans le canevas", () => {
+  for (const layout of ["circle", "bottom"] as const) {
+    const g = geometry(layout, 1920, 1080);
+    assert.ok(g.textMaxWidth > 0 && g.textMaxWidth <= 1920 * 0.9, `${layout} : ${g.textMaxWidth}`);
+  }
+});

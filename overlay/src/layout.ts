@@ -19,6 +19,8 @@ export interface Geometry {
   bars: Float32Array;
   titleY: number;
   countdownY: number;
+  /** Largeur maximale du texte : un titre long est resserré au lieu de sortir de l'écran. */
+  textMaxWidth: number;
 }
 
 function circle(w: number, h: number): Geometry {
@@ -38,7 +40,7 @@ function circle(w: number, h: number): Geometry {
       bars[4 * j + 3] = maxLen;
     }
   }
-  return { cx, cy, radius, bars, titleY: h * 0.84, countdownY: h * 0.92 };
+  return { cx, cy, radius, bars, titleY: h * 0.84, countdownY: h * 0.92, textMaxWidth: w * 0.9 };
 }
 
 function bottom(w: number, h: number): Geometry {
@@ -53,7 +55,7 @@ function bottom(w: number, h: number): Geometry {
       bars[4 * j + 3] = h * 0.45;
     }
   }
-  return { cx: w / 2, cy: h * 0.42, radius: h * 0.12, bars, titleY: h * 0.14, countdownY: h * 0.22 };
+  return { cx: w / 2, cy: h * 0.42, radius: h * 0.12, bars, titleY: h * 0.14, countdownY: h * 0.22, textMaxWidth: w * 0.9 };
 }
 
 export function geometry(layout: Layout, w: number, h: number): Geometry {

@@ -181,7 +181,7 @@ export function draw(
   ctx.fillStyle = c1;
   if (s.title) {
     ctx.font = TITLE_FONT;
-    ctx.fillText(s.title, g.cx, g.titleY);
+    ctx.fillText(s.title, g.cx, g.titleY, g.textMaxWidth);
   }
   const slot = Math.floor(nowMs / 250);
   if (slot !== countdownSlot) {
@@ -191,7 +191,7 @@ export function draw(
   if (countdownLabel) {
     ctx.font = COUNTDOWN_FONT;
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(countdownLabel, g.cx, g.countdownY);
+    ctx.fillText(countdownLabel, g.cx, g.countdownY, g.textMaxWidth);
   }
   ctx.restore();
 
