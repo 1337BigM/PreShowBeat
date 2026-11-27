@@ -1,8 +1,9 @@
 //! Orchestration PreShowBeat : capture → analyse → trace, dans un thread dédié.
 //!
 //! Réutilisée par `psb-dev` et par l'application. Le thread de capture ne fait que
-//! copier les blocs dans une file bornée et poster ses statuts dans un canal dédié non
-//! borné : il n'est jamais bloqué par l'analyse.
+//! copier les blocs dans une file bornée et poster statuts et avertissements dans un canal
+//! de contrôle non borné : il n'est jamais bloqué par l'analyse. Le moteur ne journalise
+//! rien : il remonte des événements à l'appelant.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -34,6 +35,20 @@ pub enum EngineEvent {
     Frame(AnalysisFrame),
     Capture(CaptureStatus),
     Media(MediaEvent),
+    Warning(EngineWarning),
+}
+
+/// Anomalies non fatales, à journaliser ou afficher par l'appelant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineWarning {
+    /// Blocs audio perdus faute de place dans la file (émis aux totaux 1, 2, 4…).
+    BlocksDropped { total: u64 },
+    /// Trous signalés par le système dans le flux capturé (émis aux totaux 1, 2, 4…).
+    Discontinuities { total: u64 },
+    /// Suivi des morceaux indisponible : la détection reste purement audio.
+    MediaUnavailable(String),
+    /// Enregistrement de la trace interrompu ; l'analyse continue.
+    TraceInterrupted(String),
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -46,17 +61,23 @@ pub enum EngineError {
     ThreadPanicked,
 }
 
+/// File bornée capture → analyse (ordre des échantillons et des événements média).
 enum Input {
     Samples(Vec<f32>),
     Media(MediaEvent),
-    Settings(AnalysisSettings),
     Stop,
+}
+
+/// Canal non borné : messages rares, jamais bloquants même si la file audio est pleine.
+enum Control {
+    Status(CaptureStatus),
+    Warning(EngineWarning),
+    Settings(AnalysisSettings),
 }
 
 struct QueueSink {
     tx: Sender<Input>,
-    /// Statuts : rares, non borné, donc jamais bloquant même si la file audio est pleine.
-    status_tx: Sender<CaptureStatus>,
+    control_tx: Sender<Control>,
     dropped: Arc<AtomicU64>,
     discontinuities: Arc<AtomicU64>,
 }
@@ -66,26 +87,31 @@ impl AudioSink for QueueSink {
         match self.tx.try_send(Input::Samples(interleaved.to_vec())) {
             Ok(()) | Err(TrySendError::Disconnected(_)) => {}
             Err(TrySendError::Full(_)) => {
-                let n = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-                if n.is_power_of_two() {
-                    tracing::warn!("analyse en retard : {n} blocs audio perdus");
+                let total = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+                if total.is_power_of_two() {
+                    let _ = self
+                        .control_tx
+                        .send(Control::Warning(EngineWarning::BlocksDropped { total }));
                 }
             }
         }
     }
     fn on_status(&mut self, status: CaptureStatus) {
-        let _ = self.status_tx.send(status);
+        let _ = self.control_tx.send(Control::Status(status));
     }
     fn on_discontinuity(&mut self) {
-        let n = self.discontinuities.fetch_add(1, Ordering::Relaxed) + 1;
-        if n.is_power_of_two() {
-            tracing::warn!("capture discontinue : {n} trous signalés par le système");
+        let total = self.discontinuities.fetch_add(1, Ordering::Relaxed) + 1;
+        if total.is_power_of_two() {
+            let _ = self
+                .control_tx
+                .send(Control::Warning(EngineWarning::Discontinuities { total }));
         }
     }
 }
 
 pub struct EngineHandle {
     tx: Sender<Input>,
+    control_tx: Sender<Control>,
     thread: Option<JoinHandle<Result<(), EngineError>>>,
     backend: Box<dyn AudioBackend>,
     media: Option<Box<dyn MediaEvents>>,
@@ -99,9 +125,9 @@ impl EngineHandle {
         self.format
     }
 
-    /// Appliqués au saut d'analyse suivant, sans remise à zéro.
+    /// Appliqués au saut d'analyse suivant, sans remise à zéro. Ne bloque jamais.
     pub fn set_settings(&self, s: AnalysisSettings) {
-        let _ = self.tx.send(Input::Settings(s));
+        let _ = self.control_tx.send(Control::Settings(s));
     }
 
     /// Blocs audio perdus faute de place dans la file (analyse en retard).
@@ -136,14 +162,14 @@ pub fn start(
     on_event: Box<dyn FnMut(EngineEvent) + Send>,
 ) -> Result<EngineHandle, EngineError> {
     let (tx, rx) = bounded(QUEUE_CAPACITY);
-    let (status_tx, status_rx) = unbounded();
+    let (control_tx, control_rx) = unbounded();
     let dropped = Arc::new(AtomicU64::new(0));
     let discontinuities = Arc::new(AtomicU64::new(0));
     let format = backend.start(
         &cfg.source,
         Box::new(QueueSink {
             tx: tx.clone(),
-            status_tx,
+            control_tx: control_tx.clone(),
             dropped: dropped.clone(),
             discontinuities: discontinuities.clone(),
         }),
@@ -162,7 +188,9 @@ pub fn start(
             }),
         ) {
             // Sans suivi des morceaux, la détection reste purement audio.
-            tracing::warn!("suivi des morceaux indisponible : {e}");
+            let _ = control_tx.send(Control::Warning(EngineWarning::MediaUnavailable(
+                e.to_string(),
+            )));
         }
     }
 
@@ -180,10 +208,11 @@ pub fn start(
     let settings = cfg.settings;
     let thread = std::thread::Builder::new()
         .name("psb-analysis".into())
-        .spawn(move || analysis_loop(rx, status_rx, format, settings, trace, on_event))?;
+        .spawn(move || analysis_loop(rx, control_rx, format, settings, trace, on_event))?;
 
     Ok(EngineHandle {
         tx,
+        control_tx,
         thread: Some(thread),
         backend,
         media,
@@ -195,7 +224,7 @@ pub fn start(
 
 fn analysis_loop(
     rx: Receiver<Input>,
-    status_rx: Receiver<CaptureStatus>,
+    control_rx: Receiver<Control>,
     format: CaptureFormat,
     settings: AnalysisSettings,
     mut trace: Option<TraceWriter<Box<dyn Write + Send>>>,
@@ -207,20 +236,31 @@ fn analysis_loop(
     // Écrit dans la trace ; à la première erreur, l'enregistrement s'arrête mais l'analyse continue.
     let record = |trace: &mut Option<TraceWriter<Box<dyn Write + Send>>>,
                   rec: &TraceRecord,
-                  err: &mut Option<std::io::Error>| {
+                  err: &mut Option<std::io::Error>,
+                  on_event: &mut Box<dyn FnMut(EngineEvent) + Send>| {
         if let Some(w) = trace.as_mut()
             && let Err(e) = w.write(rec)
         {
-            tracing::warn!("enregistrement de trace interrompu : {e}");
+            on_event(EngineEvent::Warning(EngineWarning::TraceInterrupted(
+                e.to_string(),
+            )));
             *err = Some(e);
             *trace = None;
         }
     };
     loop {
         let input = select! {
-            recv(status_rx) -> s => match s {
-                Ok(s) => {
+            recv(control_rx) -> c => match c {
+                Ok(Control::Status(s)) => {
                     on_event(EngineEvent::Capture(s));
+                    continue;
+                }
+                Ok(Control::Warning(w)) => {
+                    on_event(EngineEvent::Warning(w));
+                    continue;
+                }
+                Ok(Control::Settings(s)) => {
+                    analyzer.set_settings(s);
                     continue;
                 }
                 // Capture arrêtée : il ne reste que la file principale.
@@ -239,7 +279,12 @@ fn analysis_loop(
                 mono.clear();
                 downmix_interleaved(&block, format.channels, &mut mono);
                 analyzer.push_samples(&mono, |raw, frame| {
-                    record(&mut trace, &TraceRecord::Hop(raw.clone()), &mut trace_error);
+                    record(
+                        &mut trace,
+                        &TraceRecord::Hop(raw.clone()),
+                        &mut trace_error,
+                        &mut on_event,
+                    );
                     on_event(EngineEvent::Frame(frame.clone()));
                 });
             }
@@ -255,14 +300,17 @@ fn analysis_loop(
                     MediaEvent::PlaybackPaused => TraceRecord::Paused,
                     MediaEvent::PlaybackResumed => TraceRecord::Resumed,
                 };
-                record(&mut trace, &rec, &mut trace_error);
+                record(&mut trace, &rec, &mut trace_error, &mut on_event);
                 on_event(EngineEvent::Media(ev));
             }
-            Input::Settings(s) => analyzer.set_settings(s),
             Input::Stop => {
-                // Statuts postés juste avant l'arrêt.
-                for s in status_rx.try_iter() {
-                    on_event(EngineEvent::Capture(s));
+                // Statuts et avertissements postés juste avant l'arrêt.
+                for c in control_rx.try_iter() {
+                    match c {
+                        Control::Status(s) => on_event(EngineEvent::Capture(s)),
+                        Control::Warning(w) => on_event(EngineEvent::Warning(w)),
+                        Control::Settings(_) => {}
+                    }
                 }
                 break;
             }

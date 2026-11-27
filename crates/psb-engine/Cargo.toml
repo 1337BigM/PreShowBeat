@@ -11,4 +11,3 @@ crossbeam-channel = "0.5"
 psb-audio = { path = "../psb-audio" }
 psb-core = { path = "../psb-core" }
 thiserror = "2"
-tracing = "0.1"

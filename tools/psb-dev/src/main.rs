@@ -66,7 +66,7 @@ mod app {
         WasapiBackend,
     };
     use psb_core::{AnalysisSettings, Settings};
-    use psb_engine::{EngineConfig, EngineEvent};
+    use psb_engine::{EngineConfig, EngineEvent, EngineWarning};
     use psb_server::{EmbeddedOverlay, ServerConfig};
 
     use super::Args;
@@ -171,6 +171,20 @@ mod app {
             }
             EngineEvent::Media(MediaEvent::PlaybackPaused) => tracing::info!("lecture en pause"),
             EngineEvent::Media(MediaEvent::PlaybackResumed) => tracing::info!("lecture reprise"),
+            EngineEvent::Warning(w) => match w {
+                EngineWarning::BlocksDropped { total } => {
+                    tracing::warn!("analyse en retard : {total} blocs audio perdus")
+                }
+                EngineWarning::Discontinuities { total } => {
+                    tracing::warn!("capture discontinue : {total} trous signalés par le système")
+                }
+                EngineWarning::MediaUnavailable(e) => {
+                    tracing::warn!("suivi des morceaux indisponible : {e}")
+                }
+                EngineWarning::TraceInterrupted(e) => {
+                    tracing::warn!("enregistrement de trace interrompu : {e}")
+                }
+            },
         });
 
         let engine = psb_engine::start(

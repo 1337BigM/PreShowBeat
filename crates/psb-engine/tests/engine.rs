@@ -8,9 +8,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use fake::{FakeBackend, FakeMedia, SharedBuf};
-use psb_audio::{CaptureFormat, CaptureStatus, MediaEvent, MediaEvents, SourceId};
+use psb_audio::{AudioError, CaptureFormat, CaptureStatus, MediaEvent, MediaEvents, SourceId};
 use psb_core::{AnalysisFrame, AnalysisSettings, Analyzer, TraceReader, TraceRecord};
-use psb_engine::{EngineConfig, EngineEvent, start};
+use psb_engine::{EngineConfig, EngineError, EngineEvent, EngineWarning, start};
 use support::{Gen, SR, concat};
 
 const STEREO_48K: CaptureFormat = CaptureFormat {
@@ -283,4 +283,224 @@ fn settings_can_change_while_running() {
         std::thread::sleep(Duration::from_millis(5));
     }
     engine.stop().unwrap();
+}
+
+/// Portillon : bloque le rappel du moteur à la première trame tant qu'il est fermé.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    fn wait(&self) {
+        let (open, cv) = &*self.0;
+        drop(cv.wait_while(open.lock().unwrap(), |o| !*o).unwrap());
+    }
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+}
+
+type Events = Arc<Mutex<Vec<EngineEvent>>>;
+
+/// Rappel qui enregistre tous les événements et bloque à la première trame.
+fn gated(gate: &Gate, events: &Events) -> Box<dyn FnMut(EngineEvent) + Send> {
+    let (g, ev) = (gate.clone(), events.clone());
+    Box::new(move |e| {
+        if matches!(e, EngineEvent::Frame(_)) {
+            g.wait();
+        }
+        ev.lock().unwrap().push(e);
+    })
+}
+
+fn warnings(events: &Events) -> Vec<EngineWarning> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::Warning(w) => Some(w.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wait_done(done: &std::sync::atomic::AtomicBool) {
+    let t0 = Instant::now();
+    while !done.load(Ordering::Relaxed) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "capture non terminée"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn set_settings_never_blocks_with_a_full_queue() {
+    let backend = FakeBackend::new(STEREO_48K, stereo(&Gen::new(SR).edm_verse(20.0))).unpaced();
+    let done = backend.done.clone();
+    let (gate, events) = (Gate::default(), Events::default());
+    let engine = start(Box::new(backend), None, config(None), gated(&gate, &events)).unwrap();
+    wait_done(&done);
+    assert!(engine.dropped_blocks() > 0, "la file aurait dû déborder");
+    // Chien de garde : si set_settings bloque, on rouvre après 2 s pour ne pas pendre.
+    let watchdog = {
+        let g = gate.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            g.open();
+        })
+    };
+    let t0 = Instant::now();
+    for i in 0..1000 {
+        engine.set_settings(AnalysisSettings {
+            sensitivity: (i % 10) as f32 / 10.0,
+            ..Default::default()
+        });
+    }
+    let elapsed = t0.elapsed();
+    gate.open();
+    engine.stop().unwrap();
+    watchdog.join().unwrap();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "set_settings a bloqué {elapsed:?}"
+    );
+}
+
+#[test]
+fn queue_overflow_is_reported_as_events() {
+    let backend = FakeBackend::new(STEREO_48K, stereo(&Gen::new(SR).edm_verse(20.0))).unpaced();
+    let done = backend.done.clone();
+    let (gate, events) = (Gate::default(), Events::default());
+    let engine = start(Box::new(backend), None, config(None), gated(&gate, &events)).unwrap();
+    wait_done(&done);
+    let lost = engine.dropped_blocks();
+    gate.open();
+    engine.stop().unwrap();
+    let totals: Vec<u64> = warnings(&events)
+        .into_iter()
+        .filter_map(|w| match w {
+            EngineWarning::BlocksDropped { total } => Some(total),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(totals.first(), Some(&1), "{totals:?}");
+    assert!(totals.windows(2).all(|w| w[1] == 2 * w[0]), "{totals:?}");
+    assert!(
+        *totals.last().unwrap() <= lost,
+        "{totals:?} pour {lost} pertes"
+    );
+}
+
+#[test]
+fn discontinuities_are_reported_as_events() {
+    let backend = FakeBackend::new(STEREO_48K, stereo(&Gen::new(SR).edm_verse(1.0)))
+        .then(5, CaptureStatus::Running);
+    let done = backend.done.clone();
+    let (gate, events) = (Gate::default(), Events::default());
+    gate.open();
+    let engine = start(Box::new(backend), None, config(None), gated(&gate, &events)).unwrap();
+    wait_done(&done);
+    assert_eq!(engine.discontinuities(), 5);
+    engine.stop().unwrap();
+    assert_eq!(
+        warnings(&events),
+        [1, 2, 4].map(|total| EngineWarning::Discontinuities { total })
+    );
+}
+
+/// Suivi des morceaux qui échoue à l'abonnement.
+struct FailingMedia;
+
+impl MediaEvents for FailingMedia {
+    fn subscribe(
+        &mut self,
+        _target_exe: Option<String>,
+        _sink: Box<dyn FnMut(MediaEvent) + Send>,
+    ) -> Result<(), AudioError> {
+        Err(AudioError::Os("x".into()))
+    }
+    fn unsubscribe(&mut self) {}
+}
+
+#[test]
+fn media_subscribe_failure_is_an_event() {
+    let backend = FakeBackend::new(STEREO_48K, stereo(&Gen::new(SR).classic()));
+    let done = backend.done.clone();
+    let (gate, events) = (Gate::default(), Events::default());
+    gate.open();
+    let engine = start(
+        Box::new(backend),
+        Some(Box::new(FailingMedia)),
+        config(None),
+        gated(&gate, &events),
+    )
+    .unwrap();
+    wait_done(&done);
+    engine.stop().unwrap();
+    let w = warnings(&events);
+    assert!(
+        matches!(w.as_slice(), [EngineWarning::MediaUnavailable(_)]),
+        "{w:?}"
+    );
+    let frames: Vec<AnalysisFrame> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::Frame(f) => Some(f.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drops(&frames).len(), 1);
+}
+
+/// Écrivain qui échoue au-delà de `limit` octets.
+struct FailAfter {
+    written: usize,
+    limit: usize,
+}
+
+impl std::io::Write for FailAfter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.written + buf.len() > self.limit {
+            return Err(std::io::Error::other("disque plein"));
+        }
+        self.written += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn trace_write_failure_is_an_event() {
+    let backend = FakeBackend::new(STEREO_48K, stereo(&Gen::new(SR).edm_verse(3.0)));
+    let done = backend.done.clone();
+    let (gate, events) = (Gate::default(), Events::default());
+    gate.open();
+    let mut cfg = config(None);
+    cfg.trace = Some(Box::new(FailAfter {
+        written: 0,
+        limit: 1024,
+    }));
+    let engine = start(Box::new(backend), None, cfg, gated(&gate, &events)).unwrap();
+    wait_done(&done);
+    let result = engine.stop();
+    assert!(matches!(result, Err(EngineError::Io(_))), "{result:?}");
+    let w = warnings(&events);
+    assert!(
+        matches!(w.as_slice(), [EngineWarning::TraceInterrupted(_)]),
+        "{w:?}"
+    );
+    let frames = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, EngineEvent::Frame(_)))
+        .count();
+    assert!(frames > 250, "{frames} trames");
 }

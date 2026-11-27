@@ -775,7 +775,6 @@ dependencies = [
  "psb-audio",
  "psb-core",
  "thiserror",
- "tracing",
 ]
 
 [[package]]
