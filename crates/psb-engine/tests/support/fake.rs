@@ -42,6 +42,9 @@ pub struct FakeBackend {
     pace: Option<Duration>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Statuts et discontinuités signalés après le dernier bloc.
+    tail_statuses: Vec<CaptureStatus>,
+    tail_discontinuities: u32,
     /// Vrai quand tous les blocs ont été poussés.
     pub done: Arc<AtomicBool>,
 }
@@ -55,8 +58,16 @@ impl FakeBackend {
             pace: Some(Duration::from_micros(200)),
             stop: Arc::new(AtomicBool::new(false)),
             thread: None,
+            tail_statuses: Vec::new(),
+            tail_discontinuities: 0,
             done: Arc::new(AtomicBool::new(false)),
         }
+    }
+    /// Après le dernier bloc : `discontinuities` trous signalés puis `status`.
+    pub fn then(mut self, discontinuities: u32, status: CaptureStatus) -> Self {
+        self.tail_discontinuities += discontinuities;
+        self.tail_statuses.push(status);
+        self
     }
     pub fn media_at(mut self, t_s: f32, event: MediaEvent, media: &FakeMedia) -> Self {
         self.media_at.push((t_s, event, media.clone()));
@@ -89,6 +100,8 @@ impl AudioBackend for FakeBackend {
         );
         let mut schedule = std::mem::take(&mut self.media_at);
         schedule.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let tail_statuses = std::mem::take(&mut self.tail_statuses);
+        let tail_discontinuities = self.tail_discontinuities;
         self.thread = Some(std::thread::spawn(move || {
             sink.on_status(CaptureStatus::Running);
             let ch = format.channels as usize;
@@ -111,6 +124,12 @@ impl AudioBackend for FakeBackend {
                         std::thread::yield_now();
                     }
                 }
+            }
+            for _ in 0..tail_discontinuities {
+                sink.on_discontinuity();
+            }
+            for s in tail_statuses {
+                sink.on_status(s);
             }
             done.store(true, Ordering::Relaxed);
         }));

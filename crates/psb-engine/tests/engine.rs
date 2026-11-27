@@ -4,11 +4,11 @@ mod fake;
 mod support;
 
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use fake::{FakeBackend, FakeMedia, SharedBuf};
-use psb_audio::{CaptureFormat, MediaEvent, MediaEvents, SourceId};
+use psb_audio::{CaptureFormat, CaptureStatus, MediaEvent, MediaEvents, SourceId};
 use psb_core::{AnalysisFrame, AnalysisSettings, Analyzer, TraceReader, TraceRecord};
 use psb_engine::{EngineConfig, EngineEvent, start};
 use support::{Gen, SR, concat};
@@ -225,6 +225,49 @@ fn full_queue_drops_blocks_without_blocking_capture() {
     }
     assert!(engine.dropped_blocks() > 0);
     engine.stop().unwrap();
+}
+
+#[test]
+fn status_never_blocks_capture_even_with_a_full_queue() {
+    // Analyse bloquée dès le premier événement, file pleine : le statut final et les
+    // discontinuités ne doivent pas bloquer la capture, et le statut doit arriver ensuite.
+    let backend = FakeBackend::new(STEREO_48K, stereo(&Gen::new(SR).edm_verse(20.0)))
+        .unpaced()
+        .then(3, CaptureStatus::SourceLost);
+    let done = backend.done.clone();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let statuses = Arc::new(Mutex::new(Vec::new()));
+    let (g, seen) = (gate.clone(), statuses.clone());
+    let engine = start(
+        Box::new(backend),
+        None,
+        config(None),
+        Box::new(move |e| {
+            let (open, cv) = &*g;
+            drop(cv.wait_while(open.lock().unwrap(), |o| !*o).unwrap());
+            if let EngineEvent::Capture(s) = e {
+                seen.lock().unwrap().push(s);
+            }
+        }),
+    )
+    .unwrap();
+    let t0 = Instant::now();
+    while !done.load(Ordering::Relaxed) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "la capture est bloquée"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(engine.dropped_blocks() > 0, "la file aurait dû déborder");
+    assert_eq!(engine.discontinuities(), 3);
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    engine.stop().unwrap();
+    assert_eq!(
+        *statuses.lock().unwrap(),
+        [CaptureStatus::Running, CaptureStatus::SourceLost]
+    );
 }
 
 #[test]

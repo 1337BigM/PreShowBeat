@@ -14,7 +14,9 @@ use wasapi::{
 };
 
 use super::{ProcessTable, boost_thread, init_com, sessions, windows_build};
-use crate::logic::{ReattachWatcher, WatchEvent, silence_frames, supports_app_capture};
+use crate::logic::{
+    ReattachWatcher, WatchEvent, find_target, silence_frames, supports_app_capture,
+};
 use crate::types::{
     AudioBackend, AudioError, AudioSink, CaptureFormat, CaptureStatus, SourceId, SourceInfo,
 };
@@ -35,6 +37,8 @@ struct Stream {
     client: AudioClient,
     capture: AudioCaptureClient,
     event: Handle,
+    /// Aucun paquet lu : le drapeau de discontinuité du premier paquet est normal.
+    fresh: bool,
 }
 
 impl Stream {
@@ -61,6 +65,7 @@ impl Stream {
             client,
             capture,
             event,
+            fresh: true,
         })
     }
 
@@ -79,8 +84,9 @@ impl Stream {
     }
 
     /// Lit les paquets disponibles ; `true` si des données ont été livrées.
+    /// Les paquets « silent » sont déjà remis à zéro par `wasapi`.
     fn pump(
-        &self,
+        &mut self,
         bytes: &mut VecDeque<u8>,
         sink: &mut dyn AudioSink,
         out: &mut Vec<f32>,
@@ -93,7 +99,11 @@ impl Stream {
             .unwrap_or(0)
             > 0
         {
-            self.capture.read_from_device_to_deque(bytes).map_err(os)?;
+            let info = self.capture.read_from_device_to_deque(bytes).map_err(os)?;
+            if info.flags.data_discontinuity && !self.fresh {
+                sink.on_discontinuity();
+            }
+            self.fresh = false;
             got = true;
         }
         if got {
@@ -127,6 +137,57 @@ fn fill_silence(since: &mut Instant, sink: &mut dyn AudioSink, zeros: &mut Vec<f
     }
 }
 
+/// Sondage de la table des processus (coûteux) dans son propre thread, hors du thread
+/// temps réel : envoie `find_target` à chaque tour, s'arrête quand l'un des canaux se ferme.
+struct ProcessWatch {
+    targets: mpsc::Receiver<Option<u32>>,
+    stop: mpsc::Sender<()>,
+    thread: JoinHandle<()>,
+}
+
+impl ProcessWatch {
+    fn spawn(exe: String) -> Result<ProcessWatch, AudioError> {
+        let (targets_tx, targets) = mpsc::channel();
+        let (stop, stop_rx) = mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("psb-watch".into())
+            .spawn(move || {
+                let mut procs = ProcessTable::new();
+                loop {
+                    if targets_tx
+                        .send(find_target(&procs.snapshot(), &exe))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    if !matches!(
+                        stop_rx.recv_timeout(WATCH_EVERY),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        break;
+                    }
+                }
+            })
+            .map_err(os)?;
+        Ok(ProcessWatch {
+            targets,
+            stop,
+            thread,
+        })
+    }
+
+    /// Dernier résultat de sondage reçu depuis l'appel précédent.
+    fn latest(&self) -> Option<Option<u32>> {
+        self.targets.try_iter().last()
+    }
+
+    fn join(self) {
+        drop(self.stop);
+        drop(self.targets);
+        let _ = self.thread.join();
+    }
+}
+
 /// Signale `SourceLost` une seule fois jusqu'à la prochaine capture réussie.
 fn report_lost(sink: &mut dyn AudioSink, lost_reported: &mut bool) {
     if !*lost_reported {
@@ -135,10 +196,9 @@ fn report_lost(sink: &mut dyn AudioSink, lost_reported: &mut bool) {
     }
 }
 
-fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
+fn run_app(exe: String, watch: ProcessWatch, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
     init_com();
     boost_thread();
-    let mut procs = ProcessTable::new();
     let mut watcher = ReattachWatcher::new(exe.clone());
     let mut stream: Option<Stream> = None;
     let mut ever_found = false;
@@ -146,12 +206,10 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
     let mut lost_reported = false;
     let mut open_failures = 0u32;
     let (mut bytes, mut buf, mut zeros) = (VecDeque::new(), Vec::new(), Vec::new());
-    let mut last_watch = Instant::now() - WATCH_EVERY;
     let mut last_data = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        if last_watch.elapsed() >= WATCH_EVERY {
-            last_watch = Instant::now();
-            match watcher.poll(&procs.snapshot()) {
+        if let Some(target) = watch.latest() {
+            match watcher.observe(target) {
                 WatchEvent::Unchanged => {}
                 WatchEvent::Lost => {
                     if let Some(s) = stream.take() {
@@ -195,7 +253,7 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
                 }
             }
         }
-        match &stream {
+        match stream.as_mut() {
             Some(s) => {
                 match s.pump(&mut bytes, sink.as_mut(), &mut buf) {
                     Ok(true) => last_data = Instant::now(),
@@ -203,7 +261,6 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
                     Err(e) => {
                         tracing::warn!("flux interrompu : {e}");
                         stream = None;
-                        last_watch = Instant::now() - WATCH_EVERY;
                         watcher = ReattachWatcher::new(exe.clone());
                     }
                 }
@@ -222,9 +279,10 @@ fn run_app(exe: String, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
     if let Some(s) = stream {
         s.stop();
     }
+    watch.join();
 }
 
-fn run_output(stream: Stream, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
+fn run_output(mut stream: Stream, stop: Arc<AtomicBool>, mut sink: Box<dyn AudioSink>) {
     boost_thread();
     sink.on_status(CaptureStatus::Running);
     let (mut bytes, mut buf, mut zeros) = (VecDeque::new(), Vec::new(), Vec::new());
@@ -289,10 +347,11 @@ impl AudioBackend for WasapiBackend {
                 if !self.supports_app_capture() {
                     return Err(AudioError::AppCaptureUnsupported);
                 }
+                let watch = ProcessWatch::spawn(exe.clone())?;
                 self.thread = Some(
                     std::thread::Builder::new()
                         .name("psb-capture".into())
-                        .spawn(move || run_app(exe, stop, sink))
+                        .spawn(move || run_app(exe, watch, stop, sink))
                         .map_err(os)?,
                 );
             }

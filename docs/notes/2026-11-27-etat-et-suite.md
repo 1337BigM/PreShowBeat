@@ -24,13 +24,13 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - 5–7 : protocole v1 et décimation 60 Hz, overlay minimal (`overlay/`), serveur HTTP/WebSocket `crates/psb-server` (127.0.0.1, ports 47800–47809).
 - 8 : `tools/psb-dev` ; vérification OBS faite par l'auteur (voir la note J2).
 - 9 : `tools/psb-replay --write-trace` et `--sweep`.
-- 113 tests Rust + 7 tests de l'overlay au vert.
+- 118 tests Rust + 7 tests de l'overlay au vert (après les corrections de la revue).
 
 ## À faire, dans l'ordre
 
 ### 1. Corrections issues de la revue de code de fin de J2 (avant le calage)
 
-Importantes :
+Importantes — **faites** (sélection média en logique pure `MediaFollower`, nouvel essai après échec d'ouverture, sondage des processus dans le thread `psb-watch`, discontinuités comptées via `EngineHandle::discontinuities()`, canal de statut dédié non borné) :
 1. `crates/psb-audio/src/windows/media.rs` (fonction `pick`) : le repli « seule session en lecture » s'applique même quand une application cible est désignée. Le spec § 6.1 bis demande d'ignorer le signal si rien ne correspond. Risque : changements de morceau parasites (vidéo Chrome). Correctif : repli seulement pour une source système, remise à zéro du `TrackTracker` quand l'application suivie change, sélection extraite en logique pure et testée.
 2. `crates/psb-audio/src/windows/capture.rs` (`run_app`) : si l'ouverture du flux échoue après `WatchEvent::Found`, aucune nouvelle tentative et aucun statut. Correctif : émettre `SourceLost` et recréer le `ReattachWatcher` pour réessayer.
 3. Thread de capture :

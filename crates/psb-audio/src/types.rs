@@ -75,6 +75,8 @@ pub enum CaptureStatus {
 pub trait AudioSink: Send + 'static {
     fn on_samples(&mut self, interleaved: &[f32]);
     fn on_status(&mut self, status: CaptureStatus);
+    /// Le système signale un trou dans le flux capturé (paquets perdus). Ne doit pas bloquer.
+    fn on_discontinuity(&mut self) {}
 }
 
 pub trait AudioBackend: Send {

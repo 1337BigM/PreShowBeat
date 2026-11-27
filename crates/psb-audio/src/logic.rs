@@ -232,7 +232,12 @@ impl ReattachWatcher {
     }
 
     pub fn poll(&mut self, procs: &[ProcEntry]) -> WatchEvent {
-        let target = find_target(procs, &self.exe);
+        self.observe(find_target(procs, &self.exe))
+    }
+
+    /// Comme [`poll`](Self::poll), à partir d'un `find_target` déjà calculé (sondage
+    /// fait dans un autre thread).
+    pub fn observe(&mut self, target: Option<u32>) -> WatchEvent {
         let first = !self.initialized;
         self.initialized = true;
         let event = match (self.current, target) {
