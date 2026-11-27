@@ -201,3 +201,57 @@ fn energy_ratio_is_neutral_on_steady_music_after_reset() {
     let r = ratio_at_6s.unwrap();
     assert!((0.8..=1.25).contains(&r), "E_s/E_l à 6 s = {r}");
 }
+
+// Calage J2b : scénarios tirés des traces réelles (note de calage).
+
+#[test]
+fn short_bass_cut_before_drop_still_drops() {
+    // Basses coupées 1,5 s seulement avant le drop (cf. « Flying Temple », « Take Me »).
+    let g = Gen::new(SR);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(1.5),
+        g.edm_drop(10.0),
+    ]);
+    assert_one_drop_near(&run(&x, &[]), 21.5);
+}
+
+#[test]
+fn kick_only_build_is_not_the_drop() {
+    // Montée rythmée par des kicks seuls (cf. « Lost Utopia ») : les basses retombent
+    // entre les coups, ce n'est pas le drop ; le drop est l'arrivée de la basse soutenue.
+    let g = Gen::new(SR);
+    let build = support::mix(&[
+        &g.kicks(128.0, 10.0, 0.7),
+        &g.band_noise(10.0, 300.0, 2000.0, 0.2, 11),
+        &g.band_noise(10.0, 6000.0, 12000.0, 0.05, 7),
+    ]);
+    let x = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(8.0),
+        build,
+        g.edm_drop(10.0),
+    ]);
+    assert_one_drop_near(&run(&x, &[]), 38.0);
+}
+
+#[test]
+fn much_stronger_drop_overrides_cooldown() {
+    // Retour faible pris pour un drop, puis vrai drop 4 s plus tard (cf. « Flying Temple ») :
+    // une nouvelle coupure des basses réarme pour un drop nettement plus fort.
+    let g = Gen::new(SR);
+    // Première partie 9 dB plus bas : le retour faible dépasse bien les basses du couplet,
+    // le vrai drop est nettement plus fort.
+    let mut first = concat(vec![
+        g.edm_verse(20.0),
+        g.edm_breakdown(4.0),
+        g.edm_drop(4.0),
+        g.edm_breakdown(1.5),
+    ]);
+    gain_db(&mut first, -9.0);
+    let x = concat(vec![first, g.edm_drop(10.0)]);
+    let d = drops(&run(&x, &[]));
+    assert_eq!(d.len(), 2, "{d:?}");
+    assert!((d[0] - 24.0).abs() <= 1.0, "{d:?}");
+    assert!((d[1] - 29.5).abs() <= 1.0, "{d:?}");
+}

@@ -50,7 +50,9 @@ Mineures (à garder en tête, surtout avant J3) :
 - Arrêt du serveur avec un client bloqué non testé.
 - Fichiers `*.test.ts` hors vérification `tsc`.
 
-### 2. Calage (tâche 10 du plan 2)
+### 2. Calage (tâche 10 du plan 2) — **fait**
+
+Voir `docs/notes/2026-11-27-j2b-calage.md` : 8 drops majeurs sur 8 et 1 faux drop connu (Flying Temple, 0:14), réglages par défaut inchangés. Les éléments ci-dessous sont conservés pour mémoire.
 
 Traces de l'auteur (dossier `traces/`, ignoré par Git, ~90 s chacune) :
 

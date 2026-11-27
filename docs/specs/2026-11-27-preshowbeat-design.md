@@ -148,27 +148,35 @@ Un drop est le **retour brutal et massif des basses et de l'énergie après une 
 
 Grandeurs suivies :
 - `B_s` : énergie basses court terme (~250 ms)
-- `B_m` : énergie basses moyen terme (~2 s)
+- `B_m` : énergie basses moyen terme (~1 s)
 - `B_ref` : niveau de basses « normal » du morceau (75e percentile sur ~30 s)
 - `E_s` / `E_l` : énergie totale court terme (~500 ms) / long terme (~8 s)
+- `part` : part des basses dans le spectre (~500 ms)
 
 ```
  WarmUp ──(≥ 5 s de son non silencieux)──► Normal
  n'importe quel état ──(TrackChanged)──► WarmUp   (historiques B_m, B_ref, E_l réinitialisés)
- Normal ──(B_m < 0.45·B_ref pendant ≥ 2 s ET son non silencieux)──► Breakdown
- Breakdown ──(B_s > seuil_drop·B_ref ET E_s/E_l > 1.4 ET beat détecté)──► Drop (événement émis)
+ Normal ──((B_m OU B_s) < 0.45·B_ref pendant ≥ 1 s ET son non silencieux)──► Breakdown
+ Breakdown ──(retour confirmé, voir ci-dessous)──► Drop (événement émis, daté du début du retour)
  Breakdown ──(> 30 s sans retour)──► Normal
  Drop ──(immédiat)──► Cooldown (12 s)
+ Cooldown ──(B_s < 0.45·B_ref pendant ≥ 0,75 s)──► Breakdown « renforcé » (≤ 12 s)
  Cooldown ──► Normal
  n'importe quel état ──(Silence)──► Silence ──(son revenu)──► WarmUp
 ```
 
+- **Retour confirmé** : il démarre quand `B_s > seuil_drop·B_ref`, puis doit **tenir 0,3 s**. Pendant ce temps :
+  - l'énergie reste haute : `E_s/E_l > 1.4` ;
+  - les basses dominent : `part ≥ 0,1` ;
+  - les basses ne retombent pas sous `0,85·B_ref`. Elles peuvent pulser avec les kicks, mais une montée rythmée par des kicks seuls retombe entre les coups, alors qu'un vrai drop apporte des basses soutenues ;
+  - un beat est vu, soit dans la seconde qui précède le retour, soit pendant la confirmation.
+- **Breakdown renforcé** (après un réarmement en Cooldown) : le drop n'est accepté que si sa force (`pic de B_s/(seuil·B_ref)` × `E_s/(1,4·E_l)`) vaut au moins **4 fois** celle du drop précédent. Ce cas sert à récupérer un vrai drop survenu juste après une montée prise à tort pour un drop.
 - « Seuil de drop » (UI) pilote `seuil_drop` (plage ~1,1–2,0) ; « Sensibilité » pilote le `k` des beats.
 - Chaque drop porte une **intensité 0–1** (amplitude du saut) que l'overlay utilise pour doser l'effet.
-- Gardes anti faux positifs : WarmUp après chaque silence (pub, pause) **et à chaque changement de morceau signalé par le lecteur** (fondu enchaîné, lecture sans blanc), Breakdown exigeant du son non silencieux, Cooldown, condition triple (basses + énergie + beat).
+- Gardes anti faux positifs : WarmUp après chaque silence (pub, pause) **et à chaque changement de morceau signalé par le lecteur** (fondu enchaîné, lecture sans blanc), Breakdown exigeant du son non silencieux, Cooldown, retour confirmé (basses soutenues + énergie + part des basses + beat). La part des basses est vérifiée **au retour** et non à l'armement : les intros pauvres en basses peuvent armer, la parole et les contenus sans basses ne déclenchent pas.
 - Repli sans signal lecteur : un saut brutal et durable du spectre moyen (distance entre profils spectraux sur ~4 s) est traité comme un changement de morceau probable. Moins fiable ; quelques faux drops résiduels sont acceptés dans ce cas.
 - WarmUp court (5 s) : un drop placé dès ~0:10 (ex. *Starly (Slowed)*) reste détectable. Pendant le WarmUp, `B_ref` se construit sur l'historique disponible.
-- Les seuils ci-dessus sont des **valeurs de départ** à caler sur les fixtures (§ 12).
+- Les seuils ci-dessus sont **calés** sur les traces de l'auteur et les fixtures CC0 (J2b, note `docs/notes/2026-11-27-j2b-calage.md`). Limite connue : un drop précédé d'une intro **totalement** dépourvue de basses n'est pas détecté, car aucun niveau `B_ref` n'existe encore.
 
 ### 6.4 Sortie du cœur
 
@@ -326,9 +334,9 @@ PreShowBeat/
 | Morceau | Drops attendus |
 |---|---|
 | *Starly (Slowed)* — LONOWN | 0:10 léger (intensité faible, détection souhaitée mais tolérée absente), 0:42 important |
-| *Take Me (To The Moon)* — Ian Asher | 0:24 important |
+| *Take Me (To The Moon)* — Ian Asher | 0:24,8 important, 1:09 important |
 | *Loop* — Jerri | 0:39 |
-| *3am* — Laszewo | 0:29 |
+| *3am* — Łaszewo | 0:29 |
 
   Critère : tous les drops « importants » détectés, aucun drop hors des instants listés sur la première minute et demie de chaque morceau. Des morceaux enchaînés en fondu sont aussi testés (aucun drop au changement de titre).
 - `psb-server` : test d'intégration (client WS de test : réception de `hello`, trames, diffusion de réglages).
