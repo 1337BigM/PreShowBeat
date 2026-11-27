@@ -7,7 +7,7 @@ mod support;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use fake::FakeBackend;
@@ -52,9 +52,22 @@ fn system() -> SourceInfo {
     }
 }
 
+/// Fausse capture d'un couplet EDM de `secs` secondes. La synthèse (≈ 20 ms par seconde
+/// d'audio) n'est faite qu'une fois par durée : la refaire à chaque création de capture
+/// rendait les tests de changement de source plus lents que leur délai de garde en CI.
 fn verse(secs: f32) -> FakeBackend {
-    let mono = Gen::new(SR).edm_verse(secs);
-    FakeBackend::new(STEREO_48K, mono.iter().flat_map(|&s| [s, s]).collect())
+    static CACHE: OnceLock<Mutex<HashMap<u32, Arc<Vec<f32>>>>> = OnceLock::new();
+    let stereo = CACHE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap()
+        .entry(secs.to_bits())
+        .or_insert_with(|| {
+            let mono = Gen::new(SR).edm_verse(secs);
+            Arc::new(mono.iter().flat_map(|&s| [s, s]).collect())
+        })
+        .clone();
+    FakeBackend::new(STEREO_48K, stereo.to_vec())
 }
 
 struct FakePlatform {
@@ -88,6 +101,8 @@ struct Rig {
     logo: MemoryLogoStore,
     notices: Arc<Mutex<Vec<Notice>>>,
     stops: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+    /// Levé juste avant la panne simulée du thread d'analyse.
+    crashed: Arc<AtomicBool>,
 }
 
 impl Rig {
@@ -193,6 +208,8 @@ fn rig_with_logo(
         stops: stops.clone(),
     });
     let sink = notices.clone();
+    let crashed = Arc::new(AtomicBool::new(false));
+    let crash = crashed.clone();
     let controller = Controller::new(
         platform,
         server.clone(),
@@ -204,6 +221,7 @@ fn rig_with_logo(
         // moteur mort) ; aucun autre test n'en produit.
         Arc::new(move |n| {
             if matches!(n, Notice::Engine(EngineWarning::Discontinuities { .. })) {
+                crash.store(true, Ordering::SeqCst);
                 panic!("thread d'analyse interrompu (simulation)");
             }
             sink.lock().unwrap().push(n)
@@ -216,6 +234,7 @@ fn rig_with_logo(
         logo,
         notices,
         stops,
+        crashed,
     };
     (rig, controller)
 }
@@ -319,7 +338,7 @@ fn initial_source_lost_is_not_overwritten() {
         Ok(verse(20.0).starting_with(CaptureStatus::SourceLost))
     }));
     c.select_source(a()).unwrap();
-    assert!(wait_until(Duration::from_millis(200), || rig.capture()
+    assert!(wait_until(Duration::from_secs(5), || rig.capture()
         == CaptureState::Lost));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.capture(), CaptureState::Lost);
@@ -345,11 +364,11 @@ fn switching_source_keeps_overlay_fed() {
             .is_some(),
         "aucune trame de la source B"
     );
-    let st = rig.server.status();
-    assert_eq!(
-        (st.capture, st.source.as_deref()),
-        (CaptureState::Running, Some("B"))
-    );
+    // Le statut et les trames suivent deux canaux : leur ordre d'arrivée n'est pas garanti.
+    assert!(wait_until(Duration::from_secs(5), || {
+        let st = rig.server.status();
+        st.capture == CaptureState::Running && st.source.as_deref() == Some("B")
+    }));
 }
 
 // Review Focus 2
@@ -554,7 +573,12 @@ fn failed_stop_of_previous_engine_still_switches_source() {
         })
     }));
     c.select_source(a()).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        wait_until(Duration::from_secs(5), || rig
+            .crashed
+            .load(Ordering::SeqCst)),
+        "le moteur A aurait dû tomber"
+    );
     c.select_source(b()).unwrap();
     assert!(wait_until(Duration::from_secs(1), || {
         let st = rig.server.status();
