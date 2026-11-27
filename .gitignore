@@ -36,3 +36,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Morceaux CC0 sources (WAV volumineux) : seules leurs traces seront versionnées
+cc0-sources/
