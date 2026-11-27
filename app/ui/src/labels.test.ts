@@ -46,3 +46,66 @@ test("options de source : vide tant que rien n'est choisi, source absente signal
   assert.deepEqual(sourceOptions(list, "A.exe").map((o) => o.value), ["system", "A.exe"]);
   assert.deepEqual(sourceOptions(list, "B.exe").at(-1), { value: "B.exe", label: "B.exe (absente)" });
 });
+
+// --- J4 : thème « Pulse » ---
+
+import { mock } from "node:test";
+import {
+  countdownPatch,
+  countdownStatus,
+  debounce,
+  formatDuration,
+  idlePatch,
+  layoutPatch,
+  parseDuration,
+  textPatch,
+} from "./labels.ts";
+
+test("durée lue et écrite en mm:ss", () => {
+  assert.equal(parseDuration("02:00"), 120);
+  assert.equal(parseDuration("2:5"), 125);
+  assert.equal(parseDuration(" 1:30 "), 90);
+  assert.equal(parseDuration("90"), 90);
+  assert.equal(parseDuration("abc"), null);
+  assert.equal(parseDuration("1:75"), null);
+  assert.equal(parseDuration(""), null);
+  assert.equal(formatDuration(120), "02:00");
+  assert.equal(formatDuration(3600), "60:00");
+  assert.equal(formatDuration(5), "00:05");
+});
+
+test("debounce n'appelle qu'une fois après la pause", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const calls: string[] = [];
+    const f = debounce((v: string) => calls.push(v), 300);
+    f("a");
+    mock.timers.tick(100);
+    f("ab");
+    mock.timers.tick(100);
+    f("abc");
+    mock.timers.tick(299);
+    assert.deepEqual(calls, []);
+    mock.timers.tick(1);
+    assert.deepEqual(calls, ["abc"]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("correctifs visuels du thème Pulse", () => {
+  assert.deepEqual(textPatch("title_text", "Live"), { visual: { title_text: "Live" } });
+  assert.deepEqual(textPatch("end_text", "Go"), { visual: { end_text: "Go" } });
+  assert.deepEqual(layoutPatch("bottom"), { visual: { layout: "bottom" } });
+  assert.deepEqual(idlePatch("transparent"), { visual: { idle_mode: "transparent" } });
+  assert.deepEqual(countdownPatch(90), { visual: { countdown_secs: 90 } });
+});
+
+test("état du compte à rebours affiché dans l'UI", () => {
+  const idle = { state: "idle" as const, endsAt: 0, totalMs: 0 };
+  assert.equal(countdownStatus(idle, 0), "Prêt");
+  const running = { state: "running" as const, endsAt: 95_000, totalMs: 120_000 };
+  assert.equal(countdownStatus(running, 0), "En cours : 01:35");
+  assert.equal(countdownStatus(running, 96_000), "Terminé");
+  assert.equal(countdownStatus({ state: "finished", endsAt: 0, totalMs: 60_000 }, 0), "Terminé");
+});

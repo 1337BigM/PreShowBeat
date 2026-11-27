@@ -29,9 +29,28 @@
 
         <h2>Visuel</h2>
         <div class="row">
+          <label class="inline">Disposition
+            <select id="layout">
+              <option value="circle">Cercle</option>
+              <option value="bottom">Barres en bas</option>
+            </select>
+          </label>
           <label class="color">Couleurs <input type="color" data-color="primary" /><input type="color" data-color="secondary" /></label>
         </div>
         <label>Intensité des effets <input type="range" min="0" max="1" step="0.01" data-slider="effect_intensity" /></label>
+        <label>Titre <input type="text" id="title-text" maxlength="60" spellcheck="false" /></label>
+        <div class="row">
+          <span class="field-label">Image</span>
+          <button id="logo-pick">Choisir…</button>
+          <button id="logo-clear" class="secondary">Retirer</button>
+          <input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp" hidden />
+        </div>
+        <label class="inline">Au repos
+          <select id="idle-mode">
+            <option value="ambient">Animation lente</option>
+            <option value="transparent">Transparent</option>
+          </select>
+        </label>
       </section>
 
       <section class="preview">
@@ -50,6 +69,15 @@
           <button id="copy">Copier l'URL</button>
         </div>
         <p id="obs" class="muted">OBS non connecté</p>
+
+        <h2>Compte à rebours</h2>
+        <div class="row">
+          <input type="text" id="countdown-secs" class="duration" inputmode="numeric" aria-label="Durée (mm:ss)" />
+          <button id="countdown-start">▶ Lancer</button>
+          <button id="countdown-reset" class="secondary">■ Remise à zéro</button>
+          <span id="countdown-status" class="muted">Prêt</span>
+        </div>
+        <label>Texte de fin <input type="text" id="end-text" maxlength="40" spellcheck="false" /></label>
 
         <div class="row actions">
           <button id="toggle">Lancer la capture</button>

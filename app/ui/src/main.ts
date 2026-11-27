@@ -3,13 +3,22 @@
 import { connect } from "../../../overlay/src/connection.ts";
 import type { Settings } from "../../../overlay/src/protocol.ts";
 import * as api from "./api.ts";
+import { toLogoPng } from "./image.ts";
 import {
   captureLabel,
   colorPatch,
+  countdownPatch,
+  countdownStatus,
+  debounce,
+  formatDuration,
+  idlePatch,
+  layoutPatch,
   obsLabel,
+  parseDuration,
   sliderPatch,
   sourceOptions,
   stateLabel,
+  textPatch,
   type SliderKey,
 } from "./labels.ts";
 import { applyMessage, initialLive, tick } from "./live.ts";
@@ -20,6 +29,12 @@ const sliders = [...document.querySelectorAll<HTMLInputElement>("[data-slider]")
 const colors = [...document.querySelectorAll<HTMLInputElement>("[data-color]")];
 const noticeEl = $("#notice");
 const toggleBtn = $<HTMLButtonElement>("#toggle");
+const layoutSel = $<HTMLSelectElement>("#layout");
+const idleSel = $<HTMLSelectElement>("#idle-mode");
+const titleInput = $<HTMLInputElement>("#title-text");
+const endInput = $<HTMLInputElement>("#end-text");
+const durationInput = $<HTMLInputElement>("#countdown-secs");
+const logoFile = $<HTMLInputElement>("#logo-file");
 
 const live = initialLive();
 let startupError: string | null = null;
@@ -46,6 +61,18 @@ function showSettings(s: Settings): void {
     if (el === document.activeElement) continue;
     el.value = el.dataset.color === "primary" ? s.visual.primary_color : s.visual.secondary_color;
   }
+  const v = s.visual;
+  const fields: [HTMLInputElement | HTMLSelectElement, string][] = [
+    [layoutSel, v.layout],
+    [idleSel, v.idle_mode],
+    [titleInput, v.title_text],
+    [endInput, v.end_text],
+    [durationInput, formatDuration(v.countdown_secs)],
+  ];
+  for (const [el, value] of fields) {
+    if (el !== document.activeElement && value !== undefined) el.value = value;
+  }
+  $<HTMLButtonElement>("#logo-clear").disabled = !v.logo_rev;
 }
 
 async function refreshSources(selected: string | null): Promise<void> {
@@ -67,6 +94,7 @@ function render(): void {
   $("#obs").textContent = obsLabel(live.status?.clients ?? 0);
   const active = live.status && live.status.capture !== "stopped";
   toggleBtn.textContent = active ? "Arrêter la capture" : "Lancer la capture";
+  $("#countdown-status").textContent = countdownStatus(live.countdown, performance.now());
 }
 
 function startLive(): void {
@@ -75,7 +103,7 @@ function startLive(): void {
       wsUrl,
       {
         onMessage: (msg) => {
-          applyMessage(live, msg);
+          applyMessage(live, msg, performance.now());
           if (msg.type === "settings" || msg.type === "hello") showSettings(msg.settings);
         },
         onOpen: () => (live.connected = true),
@@ -152,6 +180,49 @@ for (const el of colors) {
     api.updateSettings(colorPatch(el.dataset.color as "primary" | "secondary", el.value)).catch(report);
   });
 }
+
+const send = (patch: Parameters<typeof api.updateSettings>[0]) => api.updateSettings(patch).catch(report);
+const sendText = debounce((key: "title_text" | "end_text", value: string) => send(textPatch(key, value)), 300);
+
+layoutSel.addEventListener("change", () => send(layoutPatch(layoutSel.value as "circle" | "bottom")));
+idleSel.addEventListener("change", () => send(idlePatch(idleSel.value as "ambient" | "transparent")));
+titleInput.addEventListener("input", () => sendText("title_text", titleInput.value));
+endInput.addEventListener("input", () => sendText("end_text", endInput.value));
+
+const sendDuration = debounce(() => {
+  const secs = parseDuration(durationInput.value);
+  if (secs === null) notify("Durée attendue au format mm:ss (ex. 02:00).");
+  else send(countdownPatch(secs));
+}, 300);
+durationInput.addEventListener("input", sendDuration);
+durationInput.addEventListener("blur", () => {
+  // Valeur bornée par l'app (10 s à 60 min) : la réponse `settings` réaffiche la valeur retenue.
+  const secs = parseDuration(durationInput.value);
+  if (secs !== null) durationInput.value = formatDuration(Math.min(3600, Math.max(10, secs)));
+});
+
+$("#countdown-start").addEventListener("click", () => {
+  api.startCountdown().catch(report);
+});
+$("#countdown-reset").addEventListener("click", () => {
+  api.resetCountdown().catch(report);
+});
+
+$("#logo-pick").addEventListener("click", () => logoFile.click());
+logoFile.addEventListener("change", async () => {
+  const file = logoFile.files?.[0];
+  logoFile.value = "";
+  if (!file) return;
+  try {
+    await api.setLogo(await toLogoPng(file));
+    notify("Image mise à jour.");
+  } catch (e) {
+    notify(`Image non utilisée : ${e instanceof Error ? e.message : String(e)}`);
+  }
+});
+$("#logo-clear").addEventListener("click", () => {
+  api.clearLogo().catch(report);
+});
 
 $("#copy").addEventListener("click", async () => {
   const btn = $<HTMLButtonElement>("#copy");

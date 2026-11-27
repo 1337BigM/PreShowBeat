@@ -1,6 +1,6 @@
 // Textes de l'interface et correctifs de réglages : logique pure, sans DOM.
 
-import type { DetectorState, Status } from "../../../overlay/src/protocol.ts";
+import type { DetectorState, IdleMode, Layout, Status } from "../../../overlay/src/protocol.ts";
 
 export type Tone = "ok" | "warn" | "idle" | "error";
 
@@ -38,7 +38,16 @@ export function stateLabel(s: DetectorState): string {
 /** Correctif partiel accepté par la commande `update_settings`. */
 export interface SettingsPatch {
   analysis?: { sensitivity?: number; drop_threshold?: number; smoothing?: number };
-  visual?: { primary_color?: string; secondary_color?: string; effect_intensity?: number };
+  visual?: {
+    primary_color?: string;
+    secondary_color?: string;
+    effect_intensity?: number;
+    layout?: Layout;
+    title_text?: string;
+    end_text?: string;
+    countdown_secs?: number;
+    idle_mode?: IdleMode;
+  };
 }
 
 export type SliderKey = "sensitivity" | "drop_threshold" | "smoothing" | "effect_intensity";
@@ -66,4 +75,61 @@ export function sourceOptions(list: { id: string; label: string; active: boolean
   if (!selected) return [{ value: "", label: "Choisir une source…" }, ...options];
   if (!list.some((s) => s.id === selected)) options.push({ value: selected, label: `${selected} (absente)` });
   return options;
+}
+
+// --- Thème « Pulse » ---
+
+export function textPatch(key: "title_text" | "end_text", value: string): SettingsPatch {
+  return { visual: { [key]: value } };
+}
+
+export function layoutPatch(layout: Layout): SettingsPatch {
+  return { visual: { layout } };
+}
+
+export function idlePatch(idle_mode: IdleMode): SettingsPatch {
+  return { visual: { idle_mode } };
+}
+
+export function countdownPatch(secs: number): SettingsPatch {
+  return { visual: { countdown_secs: secs } };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** `mm:ss` ou un nombre de secondes ; `null` si illisible. */
+export function parseDuration(text: string): number | null {
+  const t = text.trim();
+  const m = /^(\d{1,3})(?::(\d{1,2}))?$/.exec(t);
+  if (!m) return null;
+  if (m[2] === undefined) return Number(m[1]);
+  const secs = Number(m[2]);
+  return secs < 60 ? Number(m[1]) * 60 + secs : null;
+}
+
+export function formatDuration(secs: number): string {
+  return `${pad(Math.floor(secs / 60))}:${pad(secs % 60)}`;
+}
+
+/** Appelle `fn` une seule fois, `ms` après le dernier appel (frappe au clavier). */
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (...a: A) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...a), ms);
+  };
+}
+
+/** Compte à rebours vu par l'UI (fin calculée sur l'horloge locale). */
+export interface CountdownLocal {
+  state: "idle" | "running" | "finished";
+  endsAt: number;
+  totalMs: number;
+}
+
+export function countdownStatus(c: CountdownLocal, nowMs: number): string {
+  if (c.state === "idle") return "Prêt";
+  const remaining = c.endsAt - nowMs;
+  if (c.state === "finished" || remaining <= 0) return "Terminé";
+  return `En cours : ${formatDuration(Math.ceil(remaining / 1000))}`;
 }

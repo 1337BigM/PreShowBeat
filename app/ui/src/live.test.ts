@@ -43,3 +43,15 @@ test("déconnecté : le niveau retombe", () => {
   assert.ok(l.level < 0.05, `level = ${l.level}`);
   assert.ok(l.bass < 0.05, `bass = ${l.bass}`);
 });
+
+test("le décompte suit les messages countdown et hello", () => {
+  const l = initialLive();
+  applyMessage(l, { type: "countdown", state: "running", remaining_ms: 30_000, total_ms: 60_000 }, 1_000);
+  assert.deepEqual(l.countdown, { state: "running", endsAt: 31_000, totalMs: 60_000 });
+  applyMessage(l, {
+    type: "hello", v: 1,
+    settings: { analysis: { sensitivity: 0.5, drop_threshold: 0.4, smoothing: 0.25 }, visual: {} as never },
+    status: { capturing: false, capture: "stopped", source: null, clients: 0 },
+  }, 0);
+  assert.equal(l.countdown.state, "idle");
+});
