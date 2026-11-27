@@ -2,10 +2,20 @@
 
 export type DetectorState = "warmup" | "normal" | "breakdown" | "cooldown" | "silence";
 
+export type Layout = "circle" | "bottom";
+export type IdleMode = "ambient" | "transparent";
+
 export interface VisualSettings {
   primary_color: string;
   secondary_color: string;
   effect_intensity: number;
+  layout: Layout;
+  title_text: string;
+  end_text: string;
+  countdown_secs: number;
+  idle_mode: IdleMode;
+  /** Révision de l'image centrale (0 = pas d'image). */
+  logo_rev: number;
 }
 
 export interface Settings {

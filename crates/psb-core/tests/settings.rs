@@ -1,6 +1,6 @@
 use psb_core::{
-    AnalysisPatch, AnalysisSettings, Settings, SettingsPatch, VisualPatch, VisualSettings,
-    is_hex_color,
+    AnalysisPatch, AnalysisSettings, IdleMode, Layout, Settings, SettingsPatch, VisualPatch,
+    VisualSettings, clean_text, is_hex_color,
 };
 
 #[test]
@@ -12,7 +12,13 @@ fn default_settings_match_spec_colors() {
         VisualSettings {
             primary_color: "#00E5FF".into(),
             secondary_color: "#FF2BD6".into(),
-            effect_intensity: 0.8
+            effect_intensity: 0.8,
+            layout: Layout::Circle,
+            title_text: "Starting Soon".into(),
+            end_text: "On y va !".into(),
+            countdown_secs: 120,
+            idle_mode: IdleMode::Ambient,
+            logo_rev: 0,
         }
     );
 }
@@ -100,4 +106,121 @@ fn invalid_color_in_patch_keeps_previous() {
     let out = base.apply(&patch);
     assert_eq!(out.visual.primary_color, "#123456");
     assert_eq!(out.visual.effect_intensity, 1.0);
+}
+
+// --- J4 : réglages du thème « Pulse » ---
+
+#[test]
+fn j3_file_gets_j4_defaults() {
+    let s: Settings = serde_json::from_str(r##"{"visual":{"primary_color":"#112233"}}"##).unwrap();
+    let v = s.validated().visual;
+    assert_eq!(v.primary_color, "#112233");
+    assert_eq!(v.layout, Layout::Circle);
+    assert_eq!(v.title_text, "Starting Soon");
+    assert_eq!(v.end_text, "On y va !");
+    assert_eq!(v.countdown_secs, 120);
+    assert_eq!(v.idle_mode, IdleMode::Ambient);
+    assert_eq!(v.logo_rev, 0);
+}
+
+#[test]
+fn unknown_layout_and_idle_fall_back() {
+    let s: Settings = serde_json::from_str(
+        r##"{"visual":{"layout":"spirale","idle_mode":"x","title_text":"Bientôt","countdown_secs":300}}"##,
+    )
+    .unwrap();
+    assert_eq!(s.visual.layout, Layout::Circle);
+    assert_eq!(s.visual.idle_mode, IdleMode::Ambient);
+    assert_eq!(s.visual.title_text, "Bientôt");
+    assert_eq!(s.visual.countdown_secs, 300);
+    let b: Settings =
+        serde_json::from_str(r##"{"visual":{"layout":"bottom","idle_mode":"transparent"}}"##)
+            .unwrap();
+    assert_eq!(b.visual.layout, Layout::Bottom);
+    assert_eq!(b.visual.idle_mode, IdleMode::Transparent);
+}
+
+#[test]
+fn clean_text_truncates_by_chars() {
+    assert_eq!(clean_text(&"é".repeat(70), 60).chars().count(), 60);
+    let notes = clean_text(&"🎵".repeat(50), 40);
+    assert_eq!(notes, "🎵".repeat(40));
+}
+
+#[test]
+fn clean_text_replaces_controls_and_trims() {
+    assert_eq!(
+        clean_text(
+            "  Live
+soon	 ",
+            60
+        ),
+        "Live soon"
+    );
+}
+
+fn visual_patch(v: VisualPatch) -> SettingsPatch {
+    SettingsPatch {
+        visual: Some(v),
+        ..SettingsPatch::default()
+    }
+}
+
+#[test]
+fn empty_title_is_kept_empty() {
+    let s = Settings::default().apply(&visual_patch(VisualPatch {
+        title_text: Some(String::new()),
+        ..VisualPatch::default()
+    }));
+    assert_eq!(s.visual.title_text, "");
+}
+
+#[test]
+fn long_title_in_patch_is_truncated() {
+    let s = Settings::default().apply(&visual_patch(VisualPatch {
+        title_text: Some("x".repeat(100)),
+        end_text: Some("y".repeat(100)),
+        ..VisualPatch::default()
+    }));
+    assert_eq!(s.visual.title_text.chars().count(), 60);
+    assert_eq!(s.visual.end_text.chars().count(), 40);
+}
+
+#[test]
+fn countdown_is_clamped() {
+    let low = Settings::default().apply(&visual_patch(VisualPatch {
+        countdown_secs: Some(3),
+        ..VisualPatch::default()
+    }));
+    assert_eq!(low.visual.countdown_secs, 10);
+    let high = Settings::default().apply(&visual_patch(VisualPatch {
+        countdown_secs: Some(99_999),
+        ..VisualPatch::default()
+    }));
+    assert_eq!(high.visual.countdown_secs, 3600);
+}
+
+#[test]
+fn patch_sets_layout_and_idle_mode() {
+    let s = Settings::default().apply(&visual_patch(VisualPatch {
+        layout: Some(Layout::Bottom),
+        idle_mode: Some(IdleMode::Transparent),
+        ..VisualPatch::default()
+    }));
+    assert_eq!(s.visual.layout, Layout::Bottom);
+    assert_eq!(s.visual.idle_mode, IdleMode::Transparent);
+}
+
+#[test]
+fn patch_cannot_set_logo_rev() {
+    let patch: SettingsPatch = serde_json::from_str(r#"{"visual":{"logo_rev":5}}"#).unwrap();
+    assert_eq!(Settings::default().apply(&patch).visual.logo_rev, 0);
+}
+
+#[test]
+fn with_logo_rev_sets_only_rev() {
+    let s = Settings::default();
+    let r = s.with_logo_rev(3);
+    assert_eq!(r.visual.logo_rev, 3);
+    assert_eq!(r.with_logo_rev(0), s);
 }
