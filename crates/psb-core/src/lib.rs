@@ -22,5 +22,5 @@ pub use downmix::downmix_interleaved;
 pub use drop::{DropDetector, DropOut};
 pub use frame::{AnalysisFrame, DetectorState, DropEvent};
 pub use settings::AnalysisSettings;
-pub use spectrum::{RawBands, SpectrumAnalyzer};
+pub use spectrum::{GLITCH_LEVEL, RawBands, SpectrumAnalyzer};
 pub use trace::{TraceError, TraceHeader, TraceReader, TraceRecord, TraceWriter};

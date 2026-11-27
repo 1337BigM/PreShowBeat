@@ -4,7 +4,8 @@
 //! Enregistrements, préfixés d'un tag `u8` :
 //! - 0 : Hop — `N_BANDS` × f32 (énergies) puis rms f32 ;
 //! - 1 : TrackChanged — titre puis artiste, chacun `u16` longueur + UTF-8 ;
-//! - 2 : Paused ; 3 : Resumed.
+//! - 2 : Paused ; 3 : Resumed ;
+//! - 4 : Hop marqué glitch (même contenu que 0).
 //!
 //! Une trace ne contient que des énergies par bande : la musique n'est pas reconstituable.
 
@@ -19,6 +20,7 @@ const TAG_HOP: u8 = 0;
 const TAG_TRACK: u8 = 1;
 const TAG_PAUSED: u8 = 2;
 const TAG_RESUMED: u8 = 3;
+const TAG_GLITCH_HOP: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraceHeader {
@@ -96,7 +98,7 @@ impl<W: Write> TraceWriter<W> {
         match r {
             TraceRecord::Hop(raw) => {
                 let mut buf = [0u8; 1 + 4 * (N_BANDS + 1)];
-                buf[0] = TAG_HOP;
+                buf[0] = if raw.glitch { TAG_GLITCH_HOP } else { TAG_HOP };
                 for (i, e) in raw
                     .energies
                     .iter()
@@ -172,13 +174,17 @@ impl<R: Read> TraceReader<R> {
             return Ok(None);
         }
         Ok(Some(match tag[0] {
-            TAG_HOP => {
+            TAG_HOP | TAG_GLITCH_HOP => {
                 let mut energies = [0.0f32; N_BANDS];
                 for e in energies.iter_mut() {
                     *e = f32::from_le_bytes(read_array(&mut self.r)?);
                 }
                 let rms = f32::from_le_bytes(read_array(&mut self.r)?);
-                TraceRecord::Hop(RawBands { energies, rms })
+                TraceRecord::Hop(RawBands {
+                    energies,
+                    rms,
+                    glitch: tag[0] == TAG_GLITCH_HOP,
+                })
             }
             TAG_TRACK => {
                 let title = self.read_text()?;

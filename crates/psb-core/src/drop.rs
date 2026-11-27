@@ -113,6 +113,11 @@ impl DropDetector {
         self.enter(DetectorState::WarmUp);
     }
 
+    /// État courant.
+    pub fn state(&self) -> DetectorState {
+        self.state
+    }
+
     /// Vrai si le saut courant est sous le seuil de silence.
     pub fn is_silent(&self) -> bool {
         self.silent_now

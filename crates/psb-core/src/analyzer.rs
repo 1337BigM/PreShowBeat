@@ -8,10 +8,6 @@ use crate::frame::AnalysisFrame;
 use crate::settings::AnalysisSettings;
 use crate::spectrum::{RawBands, SpectrumAnalyzer};
 
-/// Borne des échantillons d'entrée (~ +18 dBFS) : le flottant WASAPI peut
-/// légitimement dépasser 1.0, seules les valeurs aberrantes sont écrêtées.
-const MAX_SAMPLE: f32 = 8.0;
-
 /// Traitement d'un saut à partir des énergies brutes (commun au direct et au rejeu de trace).
 struct FeatureStage {
     sample_rate: u32,
@@ -27,6 +23,24 @@ impl FeatureStage {
     fn process(&mut self, raw: &RawBands) -> AnalysisFrame {
         let t_ms = self.hop_index * HOP as u64 * 1000 / self.sample_rate as u64;
         self.hop_index += 1;
+        let corrupt =
+            raw.glitch || !raw.rms.is_finite() || raw.energies.iter().any(|e| !e.is_finite());
+        if corrupt {
+            // Saut touché par un glitch : on maintient l'état, rien n'est appris.
+            let beat = self.beat.skip();
+            let agc = self.agc.hold(&self.layout);
+            return AnalysisFrame {
+                t_ms,
+                bands: agc.bands,
+                bass: agc.bass,
+                mid: agc.mid,
+                high: agc.high,
+                energy: agc.energy,
+                beat: beat.pulse,
+                drop: None,
+                state: self.drop.state(),
+            };
+        }
         let beat = self.beat.process(raw, &self.layout, self.settings.k_beat());
         let drop = self
             .drop
@@ -50,7 +64,6 @@ impl FeatureStage {
 pub struct Analyzer {
     spectrum: SpectrumAnalyzer,
     stage: FeatureStage,
-    clean: Vec<f32>,
 }
 
 impl Analyzer {
@@ -70,7 +83,6 @@ impl Analyzer {
                 drop: DropDetector::new(hop_secs),
                 hop_index: 0,
             },
-            clean: Vec::new(),
         }
     }
 
@@ -80,17 +92,9 @@ impl Analyzer {
         mono: &[f32],
         mut on_hop: impl FnMut(&RawBands, &AnalysisFrame),
     ) {
-        // Entrée assainie : non fini → 0, borné à ±MAX_SAMPLE.
-        self.clean.clear();
-        self.clean.extend(mono.iter().map(|&s| {
-            if s.is_finite() {
-                s.clamp(-MAX_SAMPLE, MAX_SAMPLE)
-            } else {
-                0.0
-            }
-        }));
+        // Les échantillons aberrants sont neutralisés et signalés par SpectrumAnalyzer.
         let stage = &mut self.stage;
-        self.spectrum.push(&self.clean, |raw| {
+        self.spectrum.push(mono, |raw| {
             let frame = stage.process(raw);
             on_hop(raw, &frame);
         });

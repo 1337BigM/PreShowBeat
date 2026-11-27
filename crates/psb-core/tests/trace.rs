@@ -24,6 +24,7 @@ fn sample_records() -> Vec<TraceRecord> {
         TraceRecord::Hop(RawBands {
             energies,
             rms: 0.25,
+            glitch: false,
         }),
         TraceRecord::TrackChanged {
             title: "starly (Slowed)".into(),
@@ -34,6 +35,7 @@ fn sample_records() -> Vec<TraceRecord> {
         TraceRecord::Hop(RawBands {
             energies: [1e-9; N_BANDS],
             rms: 0.0,
+            glitch: true,
         }),
     ]
 }

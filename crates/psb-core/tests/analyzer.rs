@@ -130,3 +130,55 @@ fn higher_drop_threshold_can_suppress_a_drop() {
     assert!(count(&strict) <= count(&loose));
     assert_eq!(count(&loose), 1);
 }
+
+fn mean_band(f: &AnalysisFrame) -> f32 {
+    f.bands.iter().map(|&b| b as f32).sum::<f32>() / f.bands.len() as f32
+}
+
+fn hop_at(secs: f32) -> usize {
+    (secs / (psb_core::HOP as f32 / SR as f32)) as usize
+}
+
+/// Revue finale : un glitch (NaN/inf/valeurs aberrantes) ne doit pas assombrir le visuel ensuite.
+#[test]
+fn glitch_does_not_darken_bands_afterwards() {
+    let clean = Gen::new(SR).edm_verse(30.0);
+    let mut glitched = clean.clone();
+    let start = 10 * SR as usize;
+    for (i, s) in glitched[start..start + SR as usize / 2]
+        .iter_mut()
+        .enumerate()
+    {
+        *s = match i % 4 {
+            0 => f32::NAN,
+            1 => f32::INFINITY,
+            2 => -4.0,
+            _ => f32::NEG_INFINITY,
+        };
+    }
+    let (a, b) = (run(&clean, &[]), run(&glitched, &[]));
+    for t in [11.0, 12.0, 14.0, 18.0] {
+        let (ma, mb) = (mean_band(&a[hop_at(t)]), mean_band(&b[hop_at(t)]));
+        assert!(
+            (ma - mb).abs() <= 0.2 * ma,
+            "t={t} s : propre {ma}, glitch {mb}"
+        );
+        let (ba, bb) = (a[hop_at(t)].bass, b[hop_at(t)].bass);
+        assert!(
+            (ba - bb).abs() <= 0.2 * ba,
+            "t={t} s : basses propre {ba}, glitch {bb}"
+        );
+    }
+}
+
+#[test]
+fn isolated_huge_spike_does_not_darken_bands() {
+    let clean = Gen::new(SR).edm_verse(20.0);
+    let mut spiked = clean.clone();
+    // Rafale de 5 ms à +17 dBFS (pilote défaillant).
+    let at = 10 * SR as usize;
+    spiked[at..at + 240].iter_mut().for_each(|s| *s = 7.5);
+    let (a, b) = (run(&clean, &[]), run(&spiked, &[]));
+    let (ma, mb) = (mean_band(&a[hop_at(12.0)]), mean_band(&b[hop_at(12.0)]));
+    assert!((ma - mb).abs() <= 0.2 * ma, "propre {ma}, pic {mb}");
+}

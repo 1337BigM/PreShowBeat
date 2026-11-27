@@ -14,7 +14,12 @@ pub struct RawBands {
     pub energies: [f32; N_BANDS],
     /// RMS des `FFT_SIZE` derniers échantillons.
     pub rms: f32,
+    /// Vrai si la fenêtre contenait un échantillon aberrant (non fini ou > `GLITCH_LEVEL`).
+    pub glitch: bool,
 }
+
+/// Au-delà (≈ +12 dBFS), un échantillon est traité comme un glitch de capture.
+pub const GLITCH_LEVEL: f32 = 4.0;
 
 /// Fenêtre glissante de `FFT_SIZE` échantillons, une FFT tous les `HOP` échantillons.
 pub struct SpectrumAnalyzer {
@@ -25,6 +30,8 @@ pub struct SpectrumAnalyzer {
     ring: Vec<f32>,
     pos: usize,
     total: u64,
+    /// Indice (compteur `total`) du dernier échantillon aberrant.
+    last_bad: Option<u64>,
     input: Vec<f32>,
     output: Vec<Complex<f32>>,
     scratch: Vec<Complex<f32>>,
@@ -48,6 +55,7 @@ impl SpectrumAnalyzer {
             ring: vec![0.0; FFT_SIZE],
             pos: 0,
             total: 0,
+            last_bad: None,
         }
     }
 
@@ -58,9 +66,13 @@ impl SpectrumAnalyzer {
     /// Ajoute des échantillons mono ; appelle `on_hop` à chaque saut complet.
     pub fn push(&mut self, mono: &[f32], mut on_hop: impl FnMut(&RawBands)) {
         for &x in mono {
-            self.ring[self.pos] = x;
-            self.pos = (self.pos + 1) % FFT_SIZE;
             self.total += 1;
+            let bad = !x.is_finite() || x.abs() > GLITCH_LEVEL;
+            if bad {
+                self.last_bad = Some(self.total);
+            }
+            self.ring[self.pos] = if bad { 0.0 } else { x };
+            self.pos = (self.pos + 1) % FFT_SIZE;
             if self.total >= FFT_SIZE as u64 && (self.total - FFT_SIZE as u64) % HOP as u64 == 0 {
                 let raw = self.analyze();
                 on_hop(&raw);
@@ -86,9 +98,13 @@ impl SpectrumAnalyzer {
                 .sum::<f32>()
                 * self.norm;
         }
+        let glitch = self
+            .last_bad
+            .is_some_and(|b| b + FFT_SIZE as u64 > self.total);
         RawBands {
             energies,
             rms: (sq / FFT_SIZE as f64).sqrt() as f32,
+            glitch,
         }
     }
 }

@@ -68,6 +68,16 @@ impl BeatDetector {
         }
     }
 
+    /// Saut corrompu : l'impulsion décroît, rien n'est appris.
+    pub fn skip(&mut self) -> BeatOut {
+        self.since_onset = self.since_onset.saturating_add(1);
+        self.pulse *= self.pulse_decay;
+        BeatOut {
+            onset: false,
+            pulse: self.pulse,
+        }
+    }
+
     pub fn process(&mut self, raw: &RawBands, layout: &BandLayout, k: f32) -> BeatOut {
         let mut all = [0.0f32; N_BANDS];
         for (l, e) in all.iter_mut().zip(raw.energies.iter()) {

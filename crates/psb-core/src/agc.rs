@@ -63,6 +63,35 @@ impl Agc {
         self.release = coef(self.hop_secs, settings.release_ms());
     }
 
+    /// Sortie courante sans rien apprendre (saut corrompu).
+    pub fn hold(&self, layout: &BandLayout) -> AgcOut {
+        let mut bands = [0u8; N_BANDS];
+        for (b, s) in bands.iter_mut().zip(self.smoothed.iter()) {
+            *b = (*s * 255.0).round() as u8;
+        }
+        let e_db = db(self.mean_sq);
+        let energy =
+            ((e_db - (self.energy_ref_db - ENERGY_RANGE_DB)) / ENERGY_RANGE_DB).clamp(0.0, 1.0);
+        self.aggregate(bands, energy, layout)
+    }
+
+    fn aggregate(&self, bands: [u8; N_BANDS], energy: f32, layout: &BandLayout) -> AgcOut {
+        let mean = |r: std::ops::Range<usize>| {
+            if r.is_empty() {
+                0.0
+            } else {
+                self.smoothed[r.clone()].iter().sum::<f32>() / r.len() as f32
+            }
+        };
+        AgcOut {
+            bands,
+            bass: mean(layout.indices_between(30.0, 150.0)),
+            mid: mean(layout.indices_between(150.0, 2000.0)),
+            high: mean(layout.indices_between(2000.0, 16_000.0)),
+            energy,
+        }
+    }
+
     pub fn process(&mut self, raw: &RawBands, layout: &BandLayout, silent: bool) -> AgcOut {
         // Spectre compensé en pente, référence globale = maximum glissant.
         let mut levels = [FLOOR_DB; N_BANDS];
@@ -97,19 +126,6 @@ impl Agc {
         let energy =
             ((e_db - (self.energy_ref_db - ENERGY_RANGE_DB)) / ENERGY_RANGE_DB).clamp(0.0, 1.0);
 
-        let mean = |r: std::ops::Range<usize>| {
-            if r.is_empty() {
-                0.0
-            } else {
-                self.smoothed[r.clone()].iter().sum::<f32>() / r.len() as f32
-            }
-        };
-        AgcOut {
-            bands,
-            bass: mean(layout.indices_between(30.0, 150.0)),
-            mid: mean(layout.indices_between(150.0, 2000.0)),
-            high: mean(layout.indices_between(2000.0, 16_000.0)),
-            energy,
-        }
+        self.aggregate(bands, energy, layout)
     }
 }
