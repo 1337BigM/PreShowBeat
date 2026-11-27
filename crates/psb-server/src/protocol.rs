@@ -42,9 +42,22 @@ impl From<&AnalysisFrame> for FrameMsg {
     }
 }
 
+/// État de la capture vu par l'app et les clients.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureState {
+    Stopped,
+    Starting,
+    Running,
+    /// Source absente ou perdue : ré-attache automatique à son retour.
+    Lost,
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Status {
+    /// `capture == Running` (champ historique du protocole v1).
     pub capturing: bool,
+    pub capture: CaptureState,
     pub source: Option<String>,
     /// Nombre de clients `overlay` connectés (OBS).
     pub clients: usize,

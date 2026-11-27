@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 
 use crate::assets::{AssetSource, EmbeddedOverlay};
 use crate::decimate::Decimator;
-use crate::protocol::{ClientMsg, PROTOCOL_VERSION, Role, ServerMsg, Status};
+use crate::protocol::{CaptureState, ClientMsg, PROTOCOL_VERSION, Role, ServerMsg, Status};
 
 const FRAME_RATE_HZ: u32 = 60;
 const BROADCAST_CAPACITY: usize = 256;
@@ -50,7 +50,7 @@ pub enum ServerError {
 struct Shared {
     tx: broadcast::Sender<Arc<str>>,
     settings: watch::Sender<Settings>,
-    capture: Mutex<(bool, Option<String>)>,
+    capture: Mutex<(CaptureState, Option<String>)>,
     overlay_clients: AtomicUsize,
     decimator: Mutex<Decimator>,
     assets: Arc<dyn AssetSource>,
@@ -59,9 +59,10 @@ struct Shared {
 
 impl Shared {
     fn status(&self) -> Status {
-        let (capturing, source) = self.capture.lock().expect("verrou de statut").clone();
+        let (capture, source) = self.capture.lock().expect("verrou de statut").clone();
         Status {
-            capturing,
+            capturing: capture == CaptureState::Running,
+            capture,
             source,
             clients: self.overlay_clients.load(Ordering::Relaxed),
         }
@@ -120,10 +121,15 @@ impl ServerHandle {
         });
     }
 
-    pub fn set_status(&self, capturing: bool, source: Option<String>) {
-        *self.shared.capture.lock().expect("verrou de statut") = (capturing, source);
+    /// Met à jour l'état de capture et le diffuse à tous les clients.
+    pub fn set_capture(&self, state: CaptureState, source: Option<String>) {
+        *self.shared.capture.lock().expect("verrou de statut") = (state, source);
         self.shared
             .broadcast(&ServerMsg::Status(self.shared.status()));
+    }
+
+    pub fn status(&self) -> Status {
+        self.shared.status()
     }
 
     pub fn overlay_clients(&self) -> usize {
@@ -160,7 +166,7 @@ pub async fn start(cfg: ServerConfig, settings: Settings) -> Result<ServerHandle
     let shared = Arc::new(Shared {
         tx,
         settings: watch::channel(settings).0,
-        capture: Mutex::new((false, None)),
+        capture: Mutex::new((CaptureState::Stopped, None)),
         overlay_clients: AtomicUsize::new(0),
         decimator: Mutex::new(Decimator::new(FRAME_RATE_HZ)),
         assets: cfg.assets,

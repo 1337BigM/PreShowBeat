@@ -13,8 +13,12 @@ export interface Settings {
   visual: VisualSettings;
 }
 
+export type CaptureState = "stopped" | "starting" | "running" | "lost";
+
 export interface Status {
+  /** `capture === "running"` (champ historique). */
   capturing: boolean;
+  capture: CaptureState;
   source: string | null;
   clients: number;
 }

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use psb_core::{AnalysisFrame, DetectorState, DropEvent, N_BANDS, Settings};
+use psb_server::protocol::CaptureState;
 use psb_server::{Asset, MemoryAssets, ServerConfig, ServerError, ServerHandle, start};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -213,13 +214,56 @@ async fn settings_are_broadcast() {
 async fn status_reflects_capture_state() {
     let s = server(true).await;
     let mut c = ws(s.port(), "preview").await;
-    next_of(&mut c, "hello").await;
-    s.set_status(true, Some("Metrolist.exe".into()));
-    let v = next_of(&mut c, "status").await;
+    let hello = next_of(&mut c, "hello").await;
     assert_eq!(
-        (v["capturing"].as_bool(), v["source"].as_str()),
-        (Some(true), Some("Metrolist.exe"))
+        (
+            hello["status"]["capture"].as_str(),
+            hello["status"]["capturing"].as_bool()
+        ),
+        (Some("stopped"), Some(false))
     );
+    let mut expect = async |state: CaptureState, capture: &str, capturing: bool| {
+        s.set_capture(state, Some("Metrolist".into()));
+        let v = next_of(&mut c, "status").await;
+        assert_eq!(
+            (
+                v["capture"].as_str(),
+                v["capturing"].as_bool(),
+                v["source"].as_str()
+            ),
+            (Some(capture), Some(capturing), Some("Metrolist"))
+        );
+    };
+    expect(CaptureState::Starting, "starting", false).await;
+    expect(CaptureState::Running, "running", true).await;
+    expect(CaptureState::Lost, "lost", false).await;
+    assert_eq!(s.status().capture, CaptureState::Lost);
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn stream_restart_keeps_frames_flowing() {
+    let s = server(true).await;
+    let mut c = ws(s.port(), "overlay").await;
+    next_of(&mut c, "hello").await;
+    // Premier moteur : trames de 30 s à 60 s.
+    for i in 2_820..5_640 {
+        s.publish_frame(&frame(i, false));
+    }
+    // Nouveau moteur : le temps repart de zéro.
+    for i in 0..10 {
+        s.publish_frame(&frame(i, false));
+    }
+    let found = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let v = next_of(&mut c, "frame").await;
+            if v["t"].as_u64().unwrap() < 1000 {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(found.is_ok(), "aucune trame du nouveau moteur");
     s.shutdown().await;
 }
 

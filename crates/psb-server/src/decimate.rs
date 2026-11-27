@@ -13,6 +13,7 @@ pub struct Decimated {
 pub struct Decimator {
     interval_ms: f64,
     next_due: Option<f64>,
+    last_t: Option<u64>,
     beat_max: f32,
 }
 
@@ -21,11 +22,18 @@ impl Decimator {
         Decimator {
             interval_ms: 1000.0 / rate_hz.max(1) as f64,
             next_due: None,
+            last_t: None,
             beat_max: 0.0,
         }
     }
 
     pub fn push(&mut self, f: &AnalysisFrame) -> Decimated {
+        // Le temps recule : nouveau moteur (changement de source), on repart de zéro.
+        if self.last_t.is_some_and(|last| f.t_ms < last) {
+            self.next_due = None;
+            self.beat_max = 0.0;
+        }
+        self.last_t = Some(f.t_ms);
         self.beat_max = self.beat_max.max(f.beat);
         let t = f.t_ms as f64;
         let due = *self.next_due.get_or_insert(t);

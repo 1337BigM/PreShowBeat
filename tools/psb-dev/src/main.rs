@@ -67,6 +67,7 @@ mod app {
     };
     use psb_core::{AnalysisSettings, Settings};
     use psb_engine::{EngineConfig, EngineEvent, EngineWarning};
+    use psb_server::protocol::CaptureState;
     use psb_server::{EmbeddedOverlay, ServerConfig};
 
     use super::Args;
@@ -163,8 +164,11 @@ mod app {
                         tracing::info!("source ré-attachée : {events_label}")
                     }
                 }
-                events_server
-                    .set_status(s != CaptureStatus::SourceLost, Some(events_label.clone()));
+                let state = match s {
+                    CaptureStatus::Running | CaptureStatus::Reattached => CaptureState::Running,
+                    CaptureStatus::SourceLost => CaptureState::Lost,
+                };
+                events_server.set_capture(state, Some(events_label.clone()));
             }
             EngineEvent::Media(MediaEvent::TrackChanged { title, artist, .. }) => {
                 tracing::info!("morceau : {title} — {artist}");
@@ -187,6 +191,8 @@ mod app {
             },
         });
 
+        // Avant le démarrage : les statuts émis ensuite par la capture font foi.
+        server.set_capture(CaptureState::Starting, Some(label));
         let engine = psb_engine::start(
             Box::new(WasapiBackend::new()?),
             media,
@@ -197,12 +203,12 @@ mod app {
             },
             on_event,
         )?;
-        server.set_status(true, Some(label));
         println!("Ctrl+C pour arrêter.");
         tokio::signal::ctrl_c().await?;
 
         let dropped = engine.dropped_blocks();
         tokio::task::spawn_blocking(move || engine.stop()).await??;
+        server.set_capture(CaptureState::Stopped, None);
         if dropped > 0 {
             tracing::warn!("{dropped} blocs audio perdus pendant la session");
         }

@@ -1,6 +1,8 @@
 use psb_core::{AnalysisFrame, DetectorState, DropEvent, N_BANDS, Settings};
 use psb_server::decimate::Decimator;
-use psb_server::protocol::{ClientMsg, FrameMsg, PROTOCOL_VERSION, Role, ServerMsg, Status};
+use psb_server::protocol::{
+    CaptureState, ClientMsg, FrameMsg, PROTOCOL_VERSION, Role, ServerMsg, Status,
+};
 
 fn frame(t_ms: u64, beat: f32, drop: bool) -> AnalysisFrame {
     AnalysisFrame {
@@ -39,6 +41,7 @@ fn hello_carries_version_settings_and_status() {
         settings: Settings::default(),
         status: Status {
             capturing: true,
+            capture: CaptureState::Running,
             source: Some("Metrolist.exe".into()),
             clients: 1,
         },
@@ -68,6 +71,7 @@ fn drop_settings_and_status_messages_are_tagged() {
     assert_eq!(v["type"], "settings");
     let v = serde_json::to_value(ServerMsg::Status(Status {
         capturing: false,
+        capture: CaptureState::Stopped,
         source: None,
         clients: 0,
     }))
@@ -140,5 +144,35 @@ fn decimator_keeps_beat_peaks_and_every_drop() {
     assert!(
         saw_peak,
         "le cas « beat sur une trame non émise » doit être couvert"
+    );
+}
+
+#[test]
+fn decimator_restarts_when_time_goes_back() {
+    let mut d = Decimator::new(60);
+    for i in 0..94 {
+        d.push(&frame(60_000 + t_of(i), 0.0, false));
+    }
+    // Nouveau moteur : le temps repart de zéro.
+    let first = d.push(&frame(0, 0.0, false));
+    assert_eq!(first.frame.map(|f| f.t), Some(0), "émission immédiate");
+    let emitted = (1..95)
+        .filter(|&i| d.push(&frame(t_of(i), 0.0, false)).frame.is_some())
+        .count();
+    assert!((59..=61).contains(&emitted), "{emitted} trames émises");
+}
+
+#[test]
+fn status_json_carries_capture_state() {
+    let v = serde_json::to_value(ServerMsg::Status(Status {
+        capturing: false,
+        capture: CaptureState::Lost,
+        source: Some("Metrolist".into()),
+        clients: 0,
+    }))
+    .unwrap();
+    assert_eq!(
+        (v["capture"].as_str(), v["capturing"].as_bool()),
+        (Some("lost"), Some(false))
     );
 }
