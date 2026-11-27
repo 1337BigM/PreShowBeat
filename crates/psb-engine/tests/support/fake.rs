@@ -1,0 +1,139 @@
+//! Fausse capture et fausses sessions média pour tester le moteur sans matériel.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use psb_audio::{
+    AudioBackend, AudioError, AudioSink, CaptureFormat, CaptureStatus, MediaEvent, MediaEvents,
+    SourceId, SourceInfo,
+};
+
+type MediaSink = Arc<Mutex<Option<Box<dyn FnMut(MediaEvent) + Send>>>>;
+
+/// Sessions média factices : les événements sont émis par le `FakeBackend`,
+/// au bon instant du flux audio.
+#[derive(Clone, Default)]
+pub struct FakeMedia {
+    sink: MediaSink,
+}
+
+impl MediaEvents for FakeMedia {
+    fn subscribe(
+        &mut self,
+        _target_exe: Option<String>,
+        sink: Box<dyn FnMut(MediaEvent) + Send>,
+    ) -> Result<(), AudioError> {
+        *self.sink.lock().unwrap() = Some(sink);
+        Ok(())
+    }
+    fn unsubscribe(&mut self) {
+        *self.sink.lock().unwrap() = None;
+    }
+}
+
+/// Capture factice : pousse `samples` (entrelacés) par blocs de 480 trames.
+pub struct FakeBackend {
+    format: CaptureFormat,
+    samples: Arc<Vec<f32>>,
+    media_at: Vec<(f32, MediaEvent, FakeMedia)>,
+    /// Durée minimale par bloc (cadence) ; `None` = aussi vite que possible.
+    pace: Option<Duration>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// Vrai quand tous les blocs ont été poussés.
+    pub done: Arc<AtomicBool>,
+}
+
+impl FakeBackend {
+    pub fn new(format: CaptureFormat, samples: Vec<f32>) -> Self {
+        FakeBackend {
+            format,
+            samples: Arc::new(samples),
+            media_at: Vec::new(),
+            pace: Some(Duration::from_micros(200)),
+            stop: Arc::new(AtomicBool::new(false)),
+            thread: None,
+            done: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    pub fn media_at(mut self, t_s: f32, event: MediaEvent, media: &FakeMedia) -> Self {
+        self.media_at.push((t_s, event, media.clone()));
+        self
+    }
+    pub fn unpaced(mut self) -> Self {
+        self.pace = None;
+        self
+    }
+}
+
+impl AudioBackend for FakeBackend {
+    fn list_sources(&self) -> Result<Vec<SourceInfo>, AudioError> {
+        Ok(Vec::new())
+    }
+    fn supports_app_capture(&self) -> bool {
+        true
+    }
+    fn start(
+        &mut self,
+        _source: &SourceId,
+        mut sink: Box<dyn AudioSink>,
+    ) -> Result<CaptureFormat, AudioError> {
+        let (format, samples, stop, done, pace) = (
+            self.format,
+            self.samples.clone(),
+            self.stop.clone(),
+            self.done.clone(),
+            self.pace,
+        );
+        let mut schedule = std::mem::take(&mut self.media_at);
+        schedule.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.thread = Some(std::thread::spawn(move || {
+            sink.on_status(CaptureStatus::Running);
+            let ch = format.channels as usize;
+            let mut next = 0;
+            for (i, block) in samples.chunks(480 * ch).enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let t = (i * 480) as f32 / format.sample_rate as f32;
+                while next < schedule.len() && schedule[next].0 <= t {
+                    if let Some(s) = schedule[next].2.sink.lock().unwrap().as_mut() {
+                        s(schedule[next].1.clone());
+                    }
+                    next += 1;
+                }
+                let started = Instant::now();
+                sink.on_samples(block);
+                if let Some(p) = pace {
+                    while started.elapsed() < p {
+                        std::thread::yield_now();
+                    }
+                }
+            }
+            done.store(true, Ordering::Relaxed);
+        }));
+        Ok(self.format)
+    }
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Tampon d'écriture partagé (trace en mémoire).
+#[derive(Clone, Default)]
+pub struct SharedBuf(pub Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "psb-engine"
+description = "Orchestration PreShowBeat : capture → analyse → trace, réutilisée par psb-dev et l'app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+crossbeam-channel = "0.5"
+psb-audio = { path = "../psb-audio" }
+psb-core = { path = "../psb-core" }
+thiserror = "2"
+tracing = "0.1"
