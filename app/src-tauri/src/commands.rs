@@ -87,3 +87,35 @@ pub async fn update_settings(
 pub fn quit(app: AppHandle) {
     app.exit(0);
 }
+
+/// Image centrale : corps binaire de l'`invoke` (PNG déjà réduit à 512×512 par l'UI).
+#[tauri::command]
+pub async fn set_logo(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Settings, String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("image attendue".into());
+    };
+    let png = png.clone();
+    wait(worker(&state)?.call(move |c| c.set_logo(&png)))
+        .await?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn clear_logo(state: State<'_, AppState>) -> Result<Settings, String> {
+    wait(worker(&state)?.call(|c| c.clear_logo()))
+        .await?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn start_countdown(state: State<'_, AppState>) -> Result<(), String> {
+    wait(worker(&state)?.call(|c| c.start_countdown())).await
+}
+
+#[tauri::command]
+pub async fn reset_countdown(state: State<'_, AppState>) -> Result<(), String> {
+    wait(worker(&state)?.call(|c| c.reset_countdown())).await
+}

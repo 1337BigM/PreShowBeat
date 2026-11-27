@@ -115,6 +115,10 @@ mod app {
                 commands::select_source,
                 commands::stop_capture,
                 commands::update_settings,
+                commands::set_logo,
+                commands::clear_logo,
+                commands::start_countdown,
+                commands::reset_countdown,
                 commands::quit,
             ])
             .build(tauri::generate_context!())

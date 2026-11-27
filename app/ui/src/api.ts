@@ -27,7 +27,7 @@ export interface SourceView {
 }
 
 interface TauriGlobal {
-  core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
+  core: { invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array): Promise<T> };
   event: { listen<T>(event: string, cb: (e: { payload: T }) => void): Promise<() => void> };
 }
 
@@ -41,3 +41,8 @@ export const updateSettings = (patch: SettingsPatch) => tauri().core.invoke<Sett
 export const quit = () => tauri().core.invoke<void>("quit");
 export const onNotice = (cb: (text: string) => void) =>
   tauri().event.listen<string>("psb://notice", (e) => cb(e.payload));
+/** PNG déjà réduit, envoyé en corps binaire. */
+export const setLogo = (png: Uint8Array) => tauri().core.invoke<Settings>("set_logo", png);
+export const clearLogo = () => tauri().core.invoke<Settings>("clear_logo");
+export const startCountdown = () => tauri().core.invoke<void>("start_countdown");
+export const resetCountdown = () => tauri().core.invoke<void>("reset_countdown");
