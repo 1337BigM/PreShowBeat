@@ -1,4 +1,4 @@
-# État du projet et suite — fin de J2
+# État du projet et suite — J2 clôturé
 
 Date : 2026-11-27 · Document de reprise : à lire en premier.
 
@@ -6,13 +6,13 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 
 - Conception : `docs/specs/2026-11-27-preshowbeat-design.md`
 - Plan 1 (J0 + J1, terminé) : `docs/plans/2026-11-27-j0-j1-capture-et-coeur-analyse.md`
-- Plan 2 (J2 + J2b, en cours) : `docs/plans/2026-11-27-j2-j2b-prototype-et-calage.md`
-- Notes : `docs/notes/2026-11-27-j0-capture.md`, `docs/notes/2026-11-27-j2-verification.md`
+- Plan 2 (J2 + J2b, terminé) : `docs/plans/2026-11-27-j2-j2b-prototype-et-calage.md`
+- Notes : `docs/notes/2026-11-27-j0-capture.md`, `docs/notes/2026-11-27-j2-verification.md`, `docs/notes/2026-11-27-j2b-calage.md`
 
 ## Branches et dépôt
 
-- `main` : J0 + J1 et le plan 2. Poussée sur le dépôt privé `origin` (GitHub).
-- `j2-prototype` : tâches 0 à 9 du plan 2 + ces notes. **Locale, non poussée, non fusionnée.**
+- `main` : J0, J1, J2 et J2b (plan 2 complet, corrections des deux revues comprises). Poussée sur le dépôt privé `origin` (GitHub).
+- `j2-prototype` : fusionnée dans `main` (avance rapide) ; locale, peut être supprimée.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles : messages de commit courts en français, sans ligne d'attribution ; ne pas créer ni modifier README ni LICENSE ; aucun `git push` sans accord ; aucun chemin du profil Windows dans les fichiers, logs ou sorties.
 
@@ -24,7 +24,7 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - 5–7 : protocole v1 et décimation 60 Hz, overlay minimal (`overlay/`), serveur HTTP/WebSocket `crates/psb-server` (127.0.0.1, ports 47800–47809).
 - 8 : `tools/psb-dev` ; vérification OBS faite par l'auteur (voir la note J2).
 - 9 : `tools/psb-replay --write-trace` et `--sweep`.
-- 118 tests Rust + 7 tests de l'overlay au vert (après les corrections de la revue).
+- 129 tests Rust + 7 tests de l'overlay au vert (après le calage et les corrections des deux revues).
 
 ## À faire, dans l'ordre
 
@@ -72,9 +72,24 @@ Les instants des drops de ces trois morceaux doivent être **notés à l'écoute
 
 Ensuite : `psb-replay traces/*.psbtrace … --expect … --sweep`, choix des réglages par défaut, note de calage (tâche 10, étapes 4 à 7).
 
-### 3. Clôture de J2
+### 3. Clôture de J2 — **faite**
 
-Revue de la branche, fusion de `j2-prototype` dans `main` (avec accord), puis plan 3 (J3, application Tauri).
+Revue de la branche entière : 4 constats importants corrigés (réarmement en Cooldown borné, PID cible stable, session média reconnue à son titre, sortie système rouverte après une perte ou un changement de sortie par défaut). Fusion dans `main` et push.
+
+Restent ouverts, à traiter avant ou pendant J3 :
+- Breakdown qui persiste après un retour des basses non confirmé : une hausse d'énergie ultérieure peut donner un faux drop (défaut antérieur au calage).
+- Décimateur figé si le temps des trames recule (nouveau moteur sur le même serveur, au changement de source en J3).
+- Statut initial de `psb-dev` qui peut écraser un `SourceLost`.
+- `set_settings` bloquant quand la file audio est pleine.
+- `/ws` sans vérification de `Origin` ni de `Host` (avant tout message client).
+- Journaux formatés dans `psb-engine` au lieu d'événements remontés à l'appelant.
+- Vérification manuelle : brancher ou débrancher un casque pendant `psb-dev --source system`.
+- Points mineurs de la première revue non repris : `media_session_matches` en « contient », allocation par bloc sur le thread de capture, `Running` jamais émis après `Reattached`, arrêt du serveur avec un client bloqué non testé, `*.test.ts` hors vérification `tsc`.
+- Calage des beats (le curseur « Sensibilité » n'agit pas sur les drops).
+
+### 4. Suite
+
+Plan 3 : J3, application Tauri, qui s'appuie sur `psb-engine` et `psb-server`.
 
 ## Commandes utiles
 
