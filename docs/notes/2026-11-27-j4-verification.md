@@ -94,6 +94,20 @@ Faite par le développeur, dans un navigateur sur `http://127.0.0.1:47800/overla
 - le mode repos à l'arrêt de la capture, puis le mode « Transparent » ;
 - le titre et le texte de fin modifiés en direct.
 
+## Retour de la démonstration de l'auteur
+
+Tout fonctionne, sauf deux points, corrigés :
+
+- **Onde de choc en retard sur le drop** (Starly cité, « facilement 0,5 s »). Mesure sur les traces : l'effet partait 0,34 à 0,41 s après le retour des basses, dont 0,29 s de confirmation.
+  - Correctif : un retour franc (basses à plus de 2,5 fois le seuil) est confirmé en 0,1 s.
+  - Au début de la confirmation, les vrais drops francs sont entre 4,4 et 1 162 fois le seuil ; les faux retours ne dépassent pas 1,33.
+  - Retard après correctif : 3am 0,20 s, Loop 0,16 s, Ascend 0,17 s, Flying Temple 0,14 s.
+  - Aucun drop manqué ni faux drop de plus, aux sensibilités 0, 0,5 et 1 et aux seuils de drop 0,2, 0,4 et 0,6.
+  - **Limite restante** : Starly (42 s) et le 2ᵉ drop de Take Me (1:09) reviennent au ras du seuil (environ 1 fois le seuil).
+    - Ils gardent la confirmation de 0,3 s, et leur premier coup ne franchit pas le seuil : l'effet tombe environ 0,4 s après le coup suivant.
+    - Raccourcir la confirmation à 0,25 s, ou même baisser le seuil de drop à 0, ne les avance pas assez et fait naître de faux drops sur les montées en kicks seuls (Lost Utopia à 47,1 s, Flying Temple à 12,1 s).
+- **Barres du cercle trop « fixes »** : longueur maximale relevée de 25 % (0,14 × h → 0,175 × h). Le titre et le décompte descendent légèrement (0,84 → 0,86 et 0,92 → 0,935 de la hauteur), pour que les barres à fond ne touchent pas le titre.
+
 ## Écarts au plan
 
 Toutes les décisions prises pendant l'exécution sont consignées, avec leur coût, dans le résumé de fin de branche. Les principales :
