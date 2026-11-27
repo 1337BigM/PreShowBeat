@@ -12,7 +12,7 @@ use windows::Media::Control::{
 };
 
 use super::init_com;
-use crate::logic::{MediaSnapshot, TrackTracker, media_session_matches};
+use crate::logic::{MediaFollower, MediaSnapshot};
 use crate::types::{AudioError, MediaEvent, MediaEvents};
 
 const POLL_EVERY: Duration = Duration::from_millis(250);
@@ -29,24 +29,16 @@ fn snapshot(s: &Session) -> windows::core::Result<MediaSnapshot> {
     })
 }
 
-/// Session de l'application cible, sinon la seule session en lecture.
-fn pick(manager: &Manager, target: Option<&str>) -> Option<MediaSnapshot> {
-    let sessions = manager.GetSessions().ok()?;
-    let mut all = Vec::new();
-    for i in 0..sessions.Size().ok()? {
+/// Instantanés de toutes les sessions média lisibles (le choix se fait dans `MediaFollower`).
+fn all_sessions(manager: &Manager, out: &mut Vec<MediaSnapshot>) {
+    out.clear();
+    let Ok(sessions) = manager.GetSessions() else {
+        return;
+    };
+    for i in 0..sessions.Size().unwrap_or(0) {
         if let Ok(snap) = sessions.GetAt(i).and_then(|s| snapshot(&s)) {
-            all.push(snap);
+            out.push(snap);
         }
-    }
-    if let Some(exe) = target
-        && let Some(found) = all.iter().find(|s| media_session_matches(&s.app_id, exe))
-    {
-        return Some(found.clone());
-    }
-    let mut playing = all.into_iter().filter(|s| s.playing);
-    match (playing.next(), playing.next()) {
-        (Some(only), None) => Some(only),
-        _ => None,
     }
 }
 
@@ -59,11 +51,11 @@ fn run(target: Option<String>, stop: Arc<AtomicBool>, mut sink: Box<dyn FnMut(Me
             return;
         }
     };
-    let mut tracker = TrackTracker::new();
+    let mut follower = MediaFollower::new(target);
+    let mut all = Vec::new();
     while !stop.load(Ordering::Relaxed) {
-        if let Some(snap) = pick(&manager, target.as_deref())
-            && let Some(event) = tracker.observe(&snap)
-        {
+        all_sessions(&manager, &mut all);
+        if let Some(event) = follower.observe(&all) {
             sink(event);
         }
         std::thread::sleep(POLL_EVERY);

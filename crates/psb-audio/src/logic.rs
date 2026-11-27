@@ -148,6 +148,57 @@ impl TrackTracker {
     }
 }
 
+/// Choisit la session média à suivre parmi `all`.
+///
+/// - Application cible : seules ses sessions comptent (celle qui joue d'abord) ; si aucune
+///   ne correspond, rien n'est suivi et la détection reste purement audio (spec § 6.1 bis).
+/// - Source système : la seule session en lecture ; sinon (pause, plusieurs lectures)
+///   la session déjà suivie (`current`) si elle existe encore.
+pub fn select_media_session<'a>(
+    all: &'a [MediaSnapshot],
+    target_exe: Option<&str>,
+    current: Option<&str>,
+) -> Option<&'a MediaSnapshot> {
+    if let Some(exe) = target_exe {
+        let matching = || all.iter().filter(|s| media_session_matches(&s.app_id, exe));
+        return matching().find(|s| s.playing).or_else(|| matching().next());
+    }
+    let mut playing = all.iter().filter(|s| s.playing);
+    if let (Some(only), None) = (playing.next(), playing.next()) {
+        return Some(only);
+    }
+    let current = current?;
+    all.iter().find(|s| s.app_id == current)
+}
+
+/// Suit la session média retenue par [`select_media_session`] et en tire les événements.
+/// Le suivi repart de zéro quand la session suivie change d'application : le premier
+/// instantané de la nouvelle application sert de référence, sans changement de morceau.
+pub struct MediaFollower {
+    target_exe: Option<String>,
+    app_id: Option<String>,
+    tracker: TrackTracker,
+}
+
+impl MediaFollower {
+    pub fn new(target_exe: Option<String>) -> Self {
+        MediaFollower {
+            target_exe,
+            app_id: None,
+            tracker: TrackTracker::new(),
+        }
+    }
+
+    pub fn observe(&mut self, all: &[MediaSnapshot]) -> Option<MediaEvent> {
+        let snap = select_media_session(all, self.target_exe.as_deref(), self.app_id.as_deref())?;
+        if self.app_id.as_deref() != Some(snap.app_id.as_str()) {
+            self.app_id = Some(snap.app_id.clone());
+            self.tracker = TrackTracker::new();
+        }
+        self.tracker.observe(snap)
+    }
+}
+
 pub fn supports_app_capture(build: u32) -> bool {
     build >= MIN_APP_CAPTURE_BUILD
 }

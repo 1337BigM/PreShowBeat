@@ -1,7 +1,7 @@
 use psb_audio::{
-    MediaEvent, MediaSnapshot, ProcEntry, ReattachWatcher, SourceId, TrackTracker, WatchEvent,
-    find_target, media_session_matches, root_pid, silence_frames, sources_from_sessions,
-    supports_app_capture,
+    MediaEvent, MediaFollower, MediaSnapshot, ProcEntry, ReattachWatcher, SourceId, TrackTracker,
+    WatchEvent, find_target, media_session_matches, root_pid, select_media_session, silence_frames,
+    sources_from_sessions, supports_app_capture,
 };
 
 fn p(pid: u32, parent: Option<u32>, exe: &str) -> ProcEntry {
@@ -173,4 +173,78 @@ fn windows_audio_engine_is_not_a_source() {
     let s = sources_from_sessions(&[(3916, true), (13716, true)], &table);
     assert_eq!(s.len(), 1, "{s:?}");
     assert_eq!(s[0].label, "Metrolist");
+}
+
+fn session(app_id: &str, title: &str, playing: bool) -> MediaSnapshot {
+    MediaSnapshot {
+        app_id: app_id.into(),
+        title: title.into(),
+        artist: "Tricks & Traps".into(),
+        playing,
+    }
+}
+
+fn changed(app_id: &str, title: &str) -> Option<MediaEvent> {
+    Some(MediaEvent::TrackChanged {
+        app_id: app_id.into(),
+        title: title.into(),
+        artist: "Tricks & Traps".into(),
+    })
+}
+
+#[test]
+fn target_app_never_falls_back_to_another_session() {
+    // Vidéo Chrome en lecture, la cible ne publie aucune session : rien n'est suivi.
+    let all = [session("Chrome", "Vidéo", true)];
+    assert!(select_media_session(&all, Some("Metrolist.exe"), None).is_none());
+    let mut f = MediaFollower::new(Some("Metrolist.exe".into()));
+    assert_eq!(f.observe(&all), None);
+    assert_eq!(f.observe(&[session("Chrome", "Autre vidéo", true)]), None);
+}
+
+#[test]
+fn target_app_prefers_its_playing_session() {
+    let all = [
+        session("Chrome", "Vidéo", true),
+        session("Metrolist.Desktop", "Ascend", false),
+        session("Metrolist.Desktop", "Lost Utopia", true),
+    ];
+    let s = select_media_session(&all, Some("Metrolist.exe"), None).unwrap();
+    assert_eq!(s.title, "Lost Utopia");
+    let paused = [session("Metrolist.Desktop", "Ascend", false)];
+    let s = select_media_session(&paused, Some("Metrolist.exe"), None).unwrap();
+    assert_eq!(s.title, "Ascend");
+}
+
+#[test]
+fn system_source_follows_the_only_playing_session_then_sticks() {
+    let mut f = MediaFollower::new(None);
+    assert_eq!(f.observe(&[session("Spotify", "Ascend", true)]), None);
+    // Une vidéo démarre en parallèle : la session suivie reste Spotify.
+    let both = [
+        session("Spotify", "Flying Temple", true),
+        session("Chrome", "Vidéo", true),
+    ];
+    assert_eq!(f.observe(&both), changed("Spotify", "Flying Temple"));
+    // La pause est vue alors que plus aucune session ne joue.
+    let paused = [
+        session("Spotify", "Flying Temple", false),
+        session("Chrome", "Vidéo", false),
+    ];
+    assert_eq!(f.observe(&paused), Some(MediaEvent::PlaybackPaused));
+    assert_eq!(f.observe(&[]), None);
+}
+
+#[test]
+fn switching_followed_app_is_not_a_track_change() {
+    let mut f = MediaFollower::new(None);
+    assert_eq!(f.observe(&[session("Spotify", "Ascend", true)]), None);
+    // Spotify disparaît, Chrome devient la seule lecture : nouvelle référence, pas d'événement.
+    assert_eq!(f.observe(&[session("Chrome", "Vidéo", true)]), None);
+    assert_eq!(
+        f.observe(&[session("Chrome", "Vidéo 2", true)]),
+        changed("Chrome", "Vidéo 2")
+    );
+    // Retour sur Spotify : encore une nouvelle référence.
+    assert_eq!(f.observe(&[session("Spotify", "Ascend", true)]), None);
 }
