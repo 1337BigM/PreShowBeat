@@ -22,10 +22,10 @@ export function draw(ctx: CanvasRenderingContext2D, s: ViewState, w: number, h: 
   }
 
   // Cercle central modulé par le beat.
-  const r = h * (0.12 + 0.04 * s.pulse);
+  const r = h * (0.12 + 0.04 * s.kick);
   ctx.beginPath();
   ctx.arc(w / 2, h * 0.42, r, 0, Math.PI * 2);
-  ctx.lineWidth = 6 + 10 * s.pulse;
+  ctx.lineWidth = 6 + 10 * s.kick;
   ctx.strokeStyle = c1;
   ctx.stroke();
 

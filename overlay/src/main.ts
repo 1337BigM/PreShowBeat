@@ -23,7 +23,7 @@ function start(): void {
   stop ??= connect(
     `ws://${location.host}/ws`,
     {
-      onMessage: (msg) => applyMessage(state, msg),
+      onMessage: (msg) => applyMessage(state, msg, performance.now()),
       onOpen: () => (state.connected = true),
       onClose: () => (state.connected = false),
     },
