@@ -8,10 +8,20 @@ permissions:
   contents: read
 
 jobs:
-  rust:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Dépendances de l'overlay
+        run: npm ci
+      - name: Tests de l'overlay
+        run: npm test -w overlay
+      - name: Build de l'overlay (embarqué par psb-server)
+        run: npm run build -w overlay
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

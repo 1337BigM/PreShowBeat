@@ -1,4 +1,9 @@
 //! Serveur local PreShowBeat : protocole, décimation, HTTP + WebSocket sur 127.0.0.1.
 
+mod assets;
 pub mod decimate;
 pub mod protocol;
+mod server;
+
+pub use assets::{Asset, AssetSource, EmbeddedOverlay, MemoryAssets};
+pub use server::{ServerConfig, ServerError, ServerHandle, start};

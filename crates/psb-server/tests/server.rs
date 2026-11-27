@@ -1,0 +1,314 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use psb_core::{AnalysisFrame, DetectorState, DropEvent, N_BANDS, Settings};
+use psb_server::{Asset, MemoryAssets, ServerConfig, ServerError, ServerHandle, start};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+fn assets(with_index: bool) -> Arc<MemoryAssets> {
+    let mut m = HashMap::new();
+    if with_index {
+        m.insert(
+            "index.html".to_string(),
+            Asset {
+                bytes: Cow::Borrowed(b"<html>overlay</html>"),
+                mime: "text/html; charset=utf-8",
+            },
+        );
+    }
+    m.insert(
+        "assets/app.js".to_string(),
+        Asset {
+            bytes: Cow::Borrowed(b"console.log(1)"),
+            mime: "text/javascript",
+        },
+    );
+    Arc::new(MemoryAssets(m))
+}
+
+async fn server(with_index: bool) -> ServerHandle {
+    start(
+        ServerConfig {
+            ports: 0..=0,
+            assets: assets(with_index),
+        },
+        Settings::default(),
+    )
+    .await
+    .unwrap()
+}
+
+/// Requête HTTP minimale ; renvoie (code, en-têtes + corps).
+async fn get(port: u16, path: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = String::new();
+    s.read_to_string(&mut buf).await.unwrap();
+    let code = buf.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (code, buf)
+}
+
+async fn ws(port: u16, role: &str) -> Ws {
+    let (mut c, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
+        .await
+        .unwrap();
+    c.send(Message::text(format!(
+        r#"{{"type":"hello","role":"{role}"}}"#
+    )))
+    .await
+    .unwrap();
+    c
+}
+
+/// Prochain message JSON (avec délai maximal).
+async fn next_json(c: &mut Ws) -> serde_json::Value {
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(2), c.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let Message::Text(t) = msg {
+            return serde_json::from_str(&t).unwrap();
+        }
+    }
+}
+
+/// Premier message du type demandé.
+async fn next_of(c: &mut Ws, kind: &str) -> serde_json::Value {
+    loop {
+        let v = next_json(c).await;
+        if v["type"] == kind {
+            return v;
+        }
+    }
+}
+
+fn frame(i: u64, drop: bool) -> AnalysisFrame {
+    let t_ms = i * 512 * 1000 / 48_000;
+    AnalysisFrame {
+        t_ms,
+        bands: [100; N_BANDS],
+        bass: 0.5,
+        mid: 0.3,
+        high: 0.1,
+        energy: 0.4,
+        beat: 0.0,
+        drop: drop.then_some(DropEvent {
+            t_ms,
+            intensity: 0.8,
+        }),
+        state: DetectorState::Normal,
+    }
+}
+
+async fn wait_for(cond: impl Fn() -> bool) -> bool {
+    for _ in 0..100 {
+        if cond() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn binds_loopback_only() {
+    let s = server(true).await;
+    assert_eq!(s.local_addr().ip(), std::net::Ipv4Addr::LOCALHOST);
+    assert_eq!(
+        s.overlay_url(),
+        format!("http://127.0.0.1:{}/overlay", s.port())
+    );
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn serves_overlay_index_and_assets() {
+    let s = server(true).await;
+    let (code, body) = get(s.port(), "/overlay").await;
+    assert_eq!(code, 200);
+    assert!(body.to_lowercase().contains("content-type: text/html"));
+    assert!(body.contains("<html>overlay</html>"));
+    assert_eq!(get(s.port(), "/overlay/").await.0, 200);
+    assert_eq!(get(s.port(), "/overlay/?preview=1").await.0, 200);
+    assert_eq!(get(s.port(), "/overlay/assets/app.js").await.0, 200);
+    assert_eq!(get(s.port(), "/overlay/absent.js").await.0, 404);
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn missing_overlay_build_is_503() {
+    let s = server(false).await;
+    let (code, body) = get(s.port(), "/overlay").await;
+    assert_eq!(code, 503);
+    assert!(body.contains("npm run build -w overlay"));
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn ws_client_gets_hello_then_frames_and_drops() {
+    let s = server(true).await;
+    let mut c = ws(s.port(), "overlay").await;
+    let hello = next_json(&mut c).await;
+    assert_eq!(
+        (hello["type"].as_str(), hello["v"].as_u64()),
+        (Some("hello"), Some(1))
+    );
+    assert!(wait_for(|| s.overlay_clients() == 1).await);
+    for i in 0..94 {
+        s.publish_frame(&frame(i, i == 47));
+    }
+    let mut frames = 0;
+    let mut drops = 0;
+    while frames + drops < 200 {
+        let Ok(Some(Ok(Message::Text(t)))) =
+            tokio::time::timeout(Duration::from_millis(300), c.next()).await
+        else {
+            break;
+        };
+        let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+        match v["type"].as_str() {
+            Some("frame") => frames += 1,
+            Some("drop") => drops += 1,
+            _ => {}
+        }
+    }
+    assert!((59..=61).contains(&frames), "{frames} trames");
+    assert_eq!(drops, 1);
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn settings_are_broadcast() {
+    let s = server(true).await;
+    let mut c = ws(s.port(), "preview").await;
+    next_of(&mut c, "hello").await;
+    let mut new = Settings::default();
+    new.visual.primary_color = "#123456".into();
+    s.publish_settings(&new);
+    let v = next_of(&mut c, "settings").await;
+    assert_eq!(v["settings"]["visual"]["primary_color"], "#123456");
+    // Un nouveau client reçoit les réglages courants dans son hello.
+    let mut late = ws(s.port(), "preview").await;
+    assert_eq!(
+        next_of(&mut late, "hello").await["settings"]["visual"]["primary_color"],
+        "#123456"
+    );
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn status_reflects_capture_state() {
+    let s = server(true).await;
+    let mut c = ws(s.port(), "preview").await;
+    next_of(&mut c, "hello").await;
+    s.set_status(true, Some("Metrolist.exe".into()));
+    let v = next_of(&mut c, "status").await;
+    assert_eq!(
+        (v["capturing"].as_bool(), v["source"].as_str()),
+        (Some(true), Some("Metrolist.exe"))
+    );
+    s.shutdown().await;
+}
+
+// Review Focus 2
+#[tokio::test]
+async fn clients_are_counted_and_abrupt_disconnect_is_harmless() {
+    let s = server(true).await;
+    let a = ws(s.port(), "overlay").await;
+    let mut b = ws(s.port(), "overlay").await;
+    let _p = ws(s.port(), "preview").await;
+    assert!(
+        wait_for(|| s.overlay_clients() == 2).await,
+        "{}",
+        s.overlay_clients()
+    );
+    // Coupure brutale : la connexion est lâchée sans fermeture WebSocket.
+    drop(a);
+    assert!(
+        wait_for(|| s.overlay_clients() == 1).await,
+        "{}",
+        s.overlay_clients()
+    );
+    for i in 0..30 {
+        s.publish_frame(&frame(i, false));
+    }
+    assert_eq!(next_of(&mut b, "frame").await["type"], "frame");
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn slow_client_does_not_block_others() {
+    let s = server(true).await;
+    let _slow = ws(s.port(), "overlay").await; // ne lit jamais
+    let mut fast = ws(s.port(), "overlay").await;
+    next_of(&mut fast, "hello").await;
+    let mut last_t = 0;
+    for i in 0..10_000 {
+        let f = frame(i, false);
+        last_t = f.t_ms;
+        s.publish_frame(&f);
+        if i % 500 == 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+    let mut seen_last = false;
+    while let Ok(Some(Ok(Message::Text(t)))) =
+        tokio::time::timeout(Duration::from_millis(500), fast.next()).await
+    {
+        let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+        if v["type"] == "frame" && v["t"].as_u64().unwrap() + 20 >= last_t {
+            seen_last = true;
+            break;
+        }
+    }
+    assert!(
+        seen_last,
+        "le client rapide n'a pas reçu les dernières trames"
+    );
+    s.shutdown().await;
+}
+
+// Review Focus 3
+#[tokio::test]
+async fn falls_back_to_next_free_port() {
+    let _busy = std::net::TcpListener::bind(("127.0.0.1", 47900)).unwrap();
+    let s = start(
+        ServerConfig {
+            ports: 47900..=47901,
+            assets: assets(true),
+        },
+        Settings::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.port(), 47901);
+    s.shutdown().await;
+}
+
+#[tokio::test]
+async fn errors_when_all_ports_are_taken() {
+    let _a = std::net::TcpListener::bind(("127.0.0.1", 47910)).unwrap();
+    let _b = std::net::TcpListener::bind(("127.0.0.1", 47911)).unwrap();
+    let r = start(
+        ServerConfig {
+            ports: 47910..=47911,
+            assets: assets(true),
+        },
+        Settings::default(),
+    )
+    .await;
+    assert!(matches!(r, Err(ServerError::NoFreePort(47910, 47911))));
+}
