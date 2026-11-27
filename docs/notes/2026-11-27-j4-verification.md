@@ -6,13 +6,15 @@ Date : 2026-11-27 · Branche `j4` · Plan : `docs/plans/2026-11-27-j4-theme-puls
 
 Toutes vertes :
 - `npm ci` ;
-- `npm test` : overlay 25 tests, UI 16 tests ;
+- `npm test` : overlay 26 tests, UI 18 tests ;
 - les deux builds Vite ;
 - `cargo fmt --all --check` ;
 - `cargo clippy --workspace --all-targets -- -D warnings` ;
-- `cargo test --workspace` : 206 tests.
+- `cargo test --workspace` : 208 tests.
 
-Rejeu des traces de l'auteur (`psb-replay … --expect`) : les 6 drops attendus sont trouvés, y compris l'optionnel de Starly (0:10), qui l'est désormais. Aucun drop inattendu.
+Rejeu des traces de l'auteur (`psb-replay … --expect`), **à chaque sensibilité de 0 à 1** (0 ; 0,2 ; 0,3 ; 0,5 ; 0,55 ; 0,6 ; 0,7 ; 0,8 ; 1) :
+- les 6 drops attendus sont trouvés, y compris l'optionnel de Starly (0:10), qui l'est désormais ;
+- aucun drop inattendu.
 
 ## Calage des beats
 
@@ -41,6 +43,25 @@ Plus long silence de beats dans les 20 s qui suivent chaque drop important (`psb
   - Il tombe juste avant son breakdown, où les kicks sont faibles (flux de 19 à 39 dB).
   - Abaisser encore le plancher ferait réagir le détecteur au bruit blanc (test existant).
   - Le silence passe à 2,0 s à la sensibilité 0,8.
+
+## Revue de fin de branche
+
+Faite par un relecteur indépendant. Corrigé, chaque correction avec un test qui échouait avant :
+- **Faux drops au-dessus de la sensibilité 0,5.** Sur Loop : 24,3 s de 0,55 à 0,6, et 17,8 s de 0,65 à 1, absents de `main`.
+  - Cause : la confirmation d'un drop exige un beat, et les beats suivaient désormais le curseur.
+  - Correctif : la confirmation utilise un beat de référence au réglage fixe de 0,5. Le curseur ne règle plus que les beats affichés.
+- **Titre perdu** si le texte de fin était tapé dans les 300 ms : un envoi différé par champ, envoi à la perte du focus.
+- **« Lancer » partait sur l'ancienne durée** si on cliquait juste après l'avoir tapée : la durée est enregistrée avant le lancement.
+- **Titre long hors de l'écran** : le titre et le décompte sont resserrés à 90 % de la largeur.
+
+Remarques mineures reportées :
+- logo PNG transparent dessiné sans disque derrière ;
+- révision de l'image remise à 0 au retrait ;
+- `maxlength` HTML compté en UTF-16 ;
+- message de durée invalide affiché pendant la frappe ;
+- lecture disque synchrone de `/user/logo` ;
+- débordement possible dans `psb-replay --beats` ;
+- `resetCache()` inutilisé.
 
 ## Mémoire (fenêtre ouverte, aperçu affiché, sans musique)
 

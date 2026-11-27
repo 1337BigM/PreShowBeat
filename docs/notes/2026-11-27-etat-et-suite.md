@@ -20,7 +20,7 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 ## Branches et dépôt
 
 - `main` : J0 à J3. Poussée sur le dépôt privé `origin` (GitHub).
-- `j4` : plan 4 complet (tâches 1 à 10), créée depuis `main`, avec `main` 83d1117 fusionné. Non poussée. Restent la démonstration de l'auteur, la revue de fin de branche, puis la fusion dans `main` sur accord.
+- `j4` : plan 4 complet (tâches 1 à 10), créée depuis `main`, avec `main` 83d1117 fusionné. Non poussée. Revue de fin de branche faite et corrigée. Restent la démonstration de l'auteur, puis la fusion dans `main` sur accord.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -37,7 +37,8 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - Overlay « Pulse » en Canvas 2D : deux dispositions, cercle qui suit les basses, coup sur les beats, halo, particules, onde de choc, tremblement, texte, mode repos. Aperçu à demi-résolution.
 - UI : disposition, titre, image, mode repos, compte à rebours (durée, lancer, remise à zéro, état), texte de fin.
 - Calage des beats : flux cumulé sur 4 sauts, plancher réglé par la sensibilité. Drops de référence inchangés.
-- Tests : 206 tests Rust, 25 de l'overlay et 16 de l'UI.
+- Revue de fin de branche faite : faux drops au-delà de la sensibilité 0,5, saisies de l'UI et titre long corrigés. Mineurs reportés, listés dans la note J4.
+- Tests : 208 tests Rust, 26 de l'overlay et 18 de l'UI.
 
 ## Fait dans le plan 3 (tâches 1 à 9)
 
@@ -88,7 +89,6 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 1. Fin de J4 :
    - démonstration de l'auteur dans OBS (liste dans la note J4) ;
-   - revue de fin de branche et corrections ;
    - fusion de `j4` dans `main` sur accord. Push uniquement sur accord.
 2. J5 (robustesse, mémoire sous 200 Mo, mesures, logs fichier), puis J6 (publication).
 
