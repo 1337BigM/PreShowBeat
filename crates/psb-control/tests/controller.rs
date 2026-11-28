@@ -72,6 +72,8 @@ fn verse(secs: f32) -> FakeBackend {
 
 struct FakePlatform {
     sources: Vec<SourceInfo>,
+    /// Nombre d'énumérations des sources demandées à la plateforme.
+    lists: Arc<AtomicUsize>,
     app_capture: bool,
     make: Make,
     stops: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
@@ -79,6 +81,7 @@ struct FakePlatform {
 
 impl Platform for FakePlatform {
     fn list_sources(&self) -> Result<Vec<SourceInfo>, AudioError> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
         Ok(self.sources.clone())
     }
     fn supports_app_capture(&self) -> bool {
@@ -103,6 +106,7 @@ struct Rig {
     stops: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
     /// Levé juste avant la panne simulée du thread d'analyse.
     crashed: Arc<AtomicBool>,
+    lists: Arc<AtomicUsize>,
 }
 
 impl Rig {
@@ -201,8 +205,10 @@ fn rig_with_logo(
     let store = MemoryStore::default();
     let notices = Arc::new(Mutex::new(Vec::new()));
     let stops = Arc::new(Mutex::new(Vec::new()));
+    let lists = Arc::new(AtomicUsize::new(0));
     let platform = Arc::new(FakePlatform {
         sources,
+        lists: lists.clone(),
         app_capture,
         make,
         stops: stops.clone(),
@@ -235,6 +241,7 @@ fn rig_with_logo(
         notices,
         stops,
         crashed,
+        lists,
     };
     (rig, controller)
 }
@@ -736,4 +743,68 @@ fn countdown_uses_settings_duration() {
     assert_eq!(rig.server.countdown().total_ms, 90_000);
     c.reset_countdown();
     assert_eq!(rig.server.countdown().total_ms, 0);
+}
+
+// --- J5 : mineurs de robustesse ---
+
+#[test]
+fn logo_rev_never_reuses_a_value() {
+    let (rig, mut c) = idle_rig();
+    assert_eq!(c.set_logo(&png(64)).unwrap().visual.logo_rev, 1);
+    assert_eq!(c.clear_logo().unwrap().visual.logo_rev, 0);
+    // Un client lent qui a manqué le retrait ne doit pas garder l'ancienne image (rév. 1).
+    assert_eq!(c.set_logo(&png(64)).unwrap().visual.logo_rev, 2);
+    assert!(wait_until(Duration::from_secs(1), || {
+        rig.store.last().is_some_and(|p| p.logo_seq == 2)
+    }));
+    // Réglages relus au lancement suivant : la suite continue.
+    let persisted = rig.store.last().unwrap();
+    let logo = MemoryLogoStore::default();
+    logo.put(&png(64)).unwrap();
+    let (_rig2, mut c2) = rig_with_logo(
+        vec![system()],
+        true,
+        Box::new(|| Ok(verse(20.0))),
+        persisted,
+        LoadOutcome::Loaded,
+        Duration::from_millis(50),
+        logo,
+    );
+    assert_eq!(c2.set_logo(&png(64)).unwrap().visual.logo_rev, 3);
+}
+
+#[test]
+fn old_file_without_logo_seq_continues_from_rev() {
+    // Fichier de J4 : `logo_seq` absent (0), révision 4 avec l'image présente.
+    let persisted: Persisted = serde_json::from_str(
+        r#"{"version":1,"settings":{"visual":{"logo_rev":4}},"last_source":null}"#,
+    )
+    .unwrap();
+    assert_eq!(persisted.logo_seq, 0);
+    let logo = MemoryLogoStore::default();
+    logo.put(&png(64)).unwrap();
+    let (_rig, mut c) = rig_with_logo(
+        vec![system()],
+        true,
+        Box::new(|| Ok(verse(20.0))),
+        persisted,
+        LoadOutcome::Loaded,
+        Duration::from_millis(50),
+        logo,
+    );
+    assert_eq!(c.set_logo(&png(64)).unwrap().visual.logo_rev, 5);
+}
+
+#[test]
+fn label_for_uses_known_sources() {
+    let (rig, mut c) = idle_rig();
+    c.list_sources().unwrap();
+    assert_eq!(rig.lists.load(Ordering::SeqCst), 1);
+    c.select_source(a()).unwrap();
+    assert_eq!(
+        rig.lists.load(Ordering::SeqCst),
+        1,
+        "le libellé doit venir de la liste déjà connue"
+    );
+    assert_eq!(c.snapshot().source_label.as_deref(), Some("A"));
 }

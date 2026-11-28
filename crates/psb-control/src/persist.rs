@@ -22,6 +22,9 @@ pub struct Persisted {
     pub settings: Settings,
     /// Dernière source choisie, désignée par nom d'exécutable ou de sortie.
     pub last_source: Option<SourceId>,
+    /// Dernière révision d'image attribuée : elle ne redescend jamais, même après un
+    /// retrait (révision 0), pour qu'un client lent ne garde pas l'ancienne image.
+    pub logo_seq: u32,
 }
 
 impl Default for Persisted {
@@ -30,6 +33,7 @@ impl Default for Persisted {
             version: PERSIST_VERSION,
             settings: Settings::default(),
             last_source: None,
+            logo_seq: 0,
         }
     }
 }
@@ -102,7 +106,7 @@ impl SettingsStore for FileStore {
     fn save(&self, bytes: &[u8]) -> io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let tmp = self.file("settings.json.tmp");
-        std::fs::write(&tmp, bytes)?;
+        write_synced(&tmp, bytes)?;
         std::fs::rename(&tmp, self.file("settings.json"))
     }
 
@@ -250,4 +254,13 @@ fn save_loop(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Écrit `bytes` puis vide le fichier sur le disque avant de rendre la main : un renommage
+/// qui suit ne publie jamais un fichier vide ou tronqué après une coupure de courant.
+pub fn write_synced(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }

@@ -49,7 +49,7 @@ impl LogoStore for FileLogo {
     fn put(&self, png: &[u8]) -> io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let tmp = self.dir.join("logo.png.tmp");
-        std::fs::write(&tmp, png)?;
+        crate::persist::write_synced(&tmp, png)?;
         std::fs::rename(&tmp, self.file())
     }
 

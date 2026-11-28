@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use psb_audio::{AudioError, CaptureStatus, MediaEvent, SourceId};
+use psb_audio::{AudioError, CaptureStatus, MediaEvent, SourceId, SourceInfo};
 use psb_core::{Settings, SettingsPatch};
 use psb_engine::{EngineConfig, EngineError, EngineEvent, EngineHandle, EngineWarning};
 use psb_server::ServerHandle;
@@ -74,6 +74,8 @@ pub struct Controller {
     source: Option<(SourceId, String)>,
     /// Incrémentée à chaque démarrage ou arrêt : les statuts d'un moteur périmé sont ignorés.
     generation: Arc<AtomicU64>,
+    /// Dernière liste de sources obtenue de la plateforme (libellés).
+    known_sources: Vec<SourceInfo>,
 }
 
 impl Controller {
@@ -108,6 +110,7 @@ impl Controller {
             engine: None,
             source: None,
             generation: Arc::new(AtomicU64::new(0)),
+            known_sources: Vec::new(),
         };
         if logo_lost {
             controller.save();
@@ -138,19 +141,20 @@ impl Controller {
         }
     }
 
-    pub fn list_sources(&self) -> Result<Vec<SourceView>, ControlError> {
+    pub fn list_sources(&mut self) -> Result<Vec<SourceView>, ControlError> {
+        self.known_sources = self.platform.list_sources()?;
         Ok(visible_sources(
-            self.platform.list_sources()?,
+            self.known_sources.clone(),
             self.platform.supports_app_capture(),
         ))
     }
 
     /// Relance la dernière source si elle est disponible ; sinon l'utilisateur choisit.
     pub fn auto_start(&mut self) -> Result<Option<SourceId>, ControlError> {
-        let sources = self.platform.list_sources()?;
+        self.known_sources = self.platform.list_sources()?;
         let Some(id) = startup_source(
             self.persisted.last_source.as_ref(),
-            &sources,
+            &self.known_sources,
             self.platform.supports_app_capture(),
         ) else {
             return Ok(None);
@@ -207,10 +211,16 @@ impl Controller {
             return Err(ControlError::InvalidLogo);
         }
         self.logo.put(png).map_err(ControlError::Logo)?;
-        let rev = match self.persisted.settings.visual.logo_rev.wrapping_add(1) {
+        // La révision ne redescend jamais (fichier de J4 sans `logo_seq` : suite de la révision lue).
+        let last = self
+            .persisted
+            .logo_seq
+            .max(self.persisted.settings.visual.logo_rev);
+        let rev = match last.wrapping_add(1) {
             0 => 1,
             r => r,
         };
+        self.persisted.logo_seq = rev;
         Ok(self.set_settings(self.persisted.settings.with_logo_rev(rev)))
     }
 
@@ -260,12 +270,22 @@ impl Controller {
         }
     }
 
-    fn label_for(&self, id: &SourceId) -> String {
-        self.platform
-            .list_sources()
-            .ok()
-            .and_then(|list| list.into_iter().find(|s| &s.id == id))
-            .map_or_else(|| id.label_hint(), |s| s.label)
+    /// Libellé d'une source : pris dans la dernière liste connue, sinon une nouvelle
+    /// énumération (coûteuse : sessions audio et processus).
+    fn label_for(&mut self, id: &SourceId) -> String {
+        if let Some(s) = self.known_sources.iter().find(|s| &s.id == id) {
+            return s.label.clone();
+        }
+        match self.platform.list_sources() {
+            Ok(list) => {
+                self.known_sources = list;
+                self.known_sources
+                    .iter()
+                    .find(|s| &s.id == id)
+                    .map_or_else(|| id.label_hint(), |s| s.label.clone())
+            }
+            Err(_) => id.label_hint(),
+        }
     }
 
     fn start_engine(

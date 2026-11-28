@@ -20,10 +20,10 @@ pub fn beat_report(frames: &[AnalysisFrame], windows: &[(u64, u64)]) -> BeatRepo
                 continue;
             }
             report.onsets += 1;
-            report.longest_gap_ms = report.longest_gap_ms.max(f.t_ms - previous);
+            report.longest_gap_ms = report.longest_gap_ms.max(f.t_ms.saturating_sub(previous));
             previous = f.t_ms;
         }
-        report.longest_gap_ms = report.longest_gap_ms.max(end - previous);
+        report.longest_gap_ms = report.longest_gap_ms.max(end.saturating_sub(previous));
     }
     report
 }
@@ -45,6 +45,17 @@ mod tests {
             drop: None,
             state: DetectorState::Normal,
         }
+    }
+
+    #[test]
+    fn beat_report_tolerates_time_going_back() {
+        // Trames dont le temps recule (changement de source dans une trace) : pas de panique.
+        let frames = [frame(3_000, 1.0), frame(2_000, 1.0)];
+        let r = beat_report(&frames, &[(0, 10_000)]);
+        assert_eq!(r.onsets, 2);
+        assert!(r.longest_gap_ms >= 3_000);
+        // Fenêtre à l'envers : rien à compter, pas de panique.
+        assert_eq!(beat_report(&frames, &[(5_000, 1_000)]).onsets, 0);
     }
 
     #[test]
