@@ -2890,7 +2890,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "preshowbeat"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "psb-audio",
  "psb-control",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "psb-audio"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "psb-control"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "futures-util",
  "psb-audio",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "psb-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "realfft",
  "serde",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "psb-dev"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "psb-audio",
@@ -3032,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "psb-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crossbeam-channel",
  "psb-audio",
@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "psb-replay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "hound",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "psb-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "futures-util",

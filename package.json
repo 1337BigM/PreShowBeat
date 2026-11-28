@@ -4,5 +4,12 @@
   "workspaces": [
     "overlay",
     "app/ui"
-  ]
+  ],
+  "scripts": {
+    "tauri": "tauri",
+    "release:build": "npm run build -w overlay && npm run build -w app/ui && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
 }
