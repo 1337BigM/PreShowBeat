@@ -67,7 +67,7 @@ Un seul processus (le binaire Tauri) contenant :
  │  │ persistance réglages, cycle de vie        │         │                   │
  │  └─────────────────┬─────────────────────────┘         │                   │
  │                    │ invoke()                          │                   │
- │  [WebView2] UI de contrôle (TS) ── <iframe> overlay ◄──┤ ws://.../ws       │
+ │  [WebView2] UI de contrôle (TS) + aperçu (canvas) ◄────┤ ws://.../ws       │
  └───────────────────────────────────────────────────────┼───────────────────┘
                                                          ▼
                                      OBS Source Navigateur : http://127.0.0.1:port/overlay
@@ -200,8 +200,8 @@ Le cœur ne fait aucun affichage ni log formaté pour l'écran : il retourne des
 - Écoute **uniquement `127.0.0.1`** (pas d'invite du pare-feu Windows). Port par défaut **47800**, essai des 10 suivants si occupé ; le port effectif apparaît dans l'UI et dans l'URL copiée.
 - Routes :
   - `GET /overlay` : page overlay (assets embarqués)
-  - `GET /overlay?preview=1` : même page, affichage de l'aperçu (fond damier, pas de son)
-  - `GET /user/logo` : image choisie par l'utilisateur, recopiée en 512×512 dans le dossier de configuration de l'app (voir la conception J4, § 5.4)
+  - `GET /overlay?preview=1` : même page (conservée ; depuis J5, l'aperçu de l'app est dessiné dans sa propre page, voir la conception J5, § 5.1)
+  - `GET /user/logo` : image choisie par l'utilisateur, recopiée en 512×512 dans le dossier de configuration de l'app (voir la conception J4, § 5.4). Lisible par la page de l'UI de l'app (en-tête CORS pour ses seules origines, comme `/ws`)
   - `GET /ws` : WebSocket
 - Envoi des trames à **60 Hz** (décimation des ~94 analyses/s, en gardant les maxima de `beat` et tout `drop`). ~250 octets par trame en JSON → ~15 Ko/s par client.
 - Diffusion multi-clients via `tokio::sync::broadcast` (trames) et `tokio::sync::watch` (réglages). Un client lent perd des trames, il ne bloque rien.
@@ -257,7 +257,7 @@ Fenêtre unique d'environ 900×640 :
 ┌ PreShowBeat ─────────────────────────────────────────── ● Capture active ┐
 │ SOURCE AUDIO                         │  APERÇU                            │
 │ [Spotify.exe            ▼] [↻]       │ ┌───────────────────────────────┐ │
-│ niveau ▕████████░░░░▏                │ │   (iframe /overlay?preview=1) │ │
+│ niveau ▕████████░░░░▏                │ │   (aperçu dessiné, 25 i/s)    │ │
 │ ⚠ Windows 10 : tout le système       │ └───────────────────────────────┘ │
 │                                       │  Basses ● Beat ● Drop ●  État: Normal
 │ ANALYSE                               │                                   │
@@ -273,10 +273,13 @@ Fenêtre unique d'environ 900×640 :
 Cycle de vie :
 - Au lancement : la capture démarre automatiquement sur la dernière source si elle est active, sinon l'utilisateur choisit.
 - **Fermer la fenêtre = quitter l'application** (capture, serveur et WebView arrêtés). Pas d'icône dans la barre des tâches en V1.
-- Fenêtre réduite : l'aperçu se met en pause (`visibilitychange`) pour économiser le CPU ; capture et serveur continuent.
+- Fenêtre réduite : l'UI et l'aperçu se mettent en pause, signalés par l'app (WebView2 ne prévient pas la page) ; capture, serveur et OBS continuent.
 - Une seule instance : un second lancement remet la fenêtre existante au premier plan.
 
-Cibles de ressources : analyse < 2 % d'un cœur ; RAM totale < 120 Mo fenêtre ouverte ; 0 après fermeture.
+Cibles de ressources (revues en J5, voir `docs/specs/2026-11-28-j5-robustesse-design.md`, § 6) :
+- mémoire privée totale (app et WebView2) ≤ 110 Mo fenêtre ouverte, aperçu compris ; la cible initiale de 120 Mo est tenue. Plancher constaté de WebView2 : environ 97 Mo sans aperçu ;
+- CPU de l'app : environ 10 % d'un cœur fenêtre ouverte (aperçu à 25 i/s, sans GPU), ≤ 3 % fenêtre réduite ; analyse < 2 % d'un cœur ;
+- fermeture en moins de 3 s, 0 processus après fermeture.
 
 ## 10. Pièges et angles morts
 
@@ -289,7 +292,7 @@ Cibles de ressources : analyse < 2 % d'un cœur ; RAM totale < 120 Mo fenêtre o
 | Début de morceau, pub, pause | Faux drop (silence → fort) | État WarmUp après tout silence, Breakdown exige du son |
 | Volume de l'app bas ou variable | Visuel mou ou saturé | AGC adaptatif, gelé en silence |
 | Latence visuel/son | Le visuel arrive ~40–70 ms après le son | Latence minimisée (buffers courts, 60 Hz, interpolation) + conseil README : décalage de synchro OBS (« Propriétés audio avancées → Décalage de synchronisation ») sur la piste musique, à régler une fois |
-| Fenêtre réduite / WebView ralentie | Visuels figés | Rien ne dépend de la WebView (§ 5) |
+| Fenêtre réduite / WebView ralentie | Visuels figés ; CPU gaspillé par l'UI | Rien ne dépend de la WebView (§ 5) ; l'app signale la réduction à l'UI, qui se met en pause (J5) |
 | Source navigateur OBS cachée | CPU consommé pour rien | « Arrêter la source quand elle n'est pas visible » |
 | Port occupé | Overlay injoignable | Essai de 10 ports, port effectif affiché ; l'URL OBS change alors, statut visible |
 | Écoute sur 0.0.0.0 | Invite pare-feu, exposition LAN | Liaison stricte à 127.0.0.1 |

@@ -58,3 +58,33 @@ Remarques sur le départ :
 
 - **Cible CPU fenêtre ouverte (≤ 10 %) manquée à 30 i/s.** Le coût vient du dessin de l'aperçu : processus de rendu 7 à 9 % (JavaScript et dessin sans GPU), processus principal 3 à 4 % (composition).
 - **Décision de l'auteur : aperçu à 25 i/s**, sans nouvel essai (attendu entre 9,2 et 13–14,5 %). Cadence moyenne pour que 25 soit tenu sur un écran à 60 Hz (un simple saut d'images y donnerait 20).
+
+## Vérification finale (tâche 11)
+
+Suite complète : `npm ci`, `npm test` (overlay 34 tests, UI 30 tests), deux builds Vite, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (229 tests). Tout vert.
+
+Mesures finales, aperçu à 25 i/s, sans musique (deux mesures) :
+
+| Privée | Gestionnaire | CPU ouverte | CPU réduite | App Rust | Fermeture |
+|---|---|---|---|---|---|
+| 89–93 Mo | 59–64 Mo | 9,0–10,2 % | 2,2–2,4 % | 2,0–2,7 % | 0,1 s, 0 résiduel |
+
+Critères de sortie (conception § 6) :
+- Mémoire privée ≤ 110 Mo : **tenu** (89 à 98 Mo, avec ou sans musique). Gestionnaire < 80 Mo : **tenu** (59 à 66 Mo).
+- CPU ouverte ≤ 10 % avec musique : à 25 i/s, non remesuré avec musique à la demande de l'auteur (encadré par 9,2 % à 20 i/s et 13 à 14,5 % à 30 i/s). Sans musique : 9,0 à 10,2 %.
+- CPU réduite ≤ 3 % : **tenu** (1,8 à 2,6 %).
+- Programme Rust < 2 % : **à la limite** (0,8 à 2,7 % selon les mesures, sans tendance claire avec ou sans musique).
+- Fermeture < 3 s, 0 résiduel : **tenu**.
+
+## Liste de contrôle manuelle (conception § 5.8)
+
+| Point | Résultat |
+|---|---|
+| Ré-attache (Metrolist fermé puis relancé pendant la capture) | OK, vérifié par l'auteur : « Source perdue », puis « Capture active » sans action |
+| Repli Windows 10 | Non vérifié à l'écran : aucun moyen de forcer la détection sous Windows 11 sans ajouter une option de développement. Logique couverte par les tests (`supports_app_capture`, build 20348) |
+| Port 47800 occupé | OK : overlay sur 47801, URL affichée et copiée à jour |
+| Ports 47800 à 47809 occupés | OK : « aucun port libre entre 47800 et 47809 » dans l'en-tête, app utilisable, erreur dans le journal |
+| Casque branché ou débranché (capture de la sortie système) | **Non fait** : demande l'auteur |
+| Fermeture en plein décompte, OBS connecté | OK, vérifié par l'auteur |
+| Lien « Journaux » | OK, vérifié par l'auteur |
+| Démonstration de l'auteur (aperçu identique à OBS, deux dispositions, drop, image, décompte, fenêtre réduite) | OK : « Tout va bien » |

@@ -1,4 +1,4 @@
-# État du projet et suite — J4 terminé, suite : J5
+# État du projet et suite — J5 codé, revue de fin de branche à faire
 
 Date : 2026-11-28 · Document de reprise : à lire en premier.
 
@@ -10,16 +10,20 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
 - Plan 3 (J3, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j3-application-tauri.md`
 - Conception J4 : `docs/specs/2026-11-27-j4-theme-pulse-design.md`
 - Plan 4 (J4, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j4-theme-pulse.md`
+- Conception J5 : `docs/specs/2026-11-28-j5-robustesse-design.md`
+- Plan 5 (J5, codé sur la branche `j5`) : `docs/plans/2026-11-28-j5-robustesse.md`
 - Notes :
   - `docs/notes/2026-11-27-j0-capture.md` ;
   - `docs/notes/2026-11-27-j2-verification.md` ;
   - `docs/notes/2026-11-27-j2b-calage.md` ;
   - `docs/notes/2026-11-27-j3-verification.md` ;
-  - `docs/notes/2026-11-27-j4-verification.md` (retour de démonstration inclus).
+  - `docs/notes/2026-11-27-j4-verification.md` (retour de démonstration inclus) ;
+  - `docs/notes/2026-11-28-j5-verification.md` (mesures mémoire et CPU, liste de contrôle).
 
 ## Branches et dépôt
 
 - `main` : J0 à J4. Poussée sur le dépôt privé `origin` (GitHub). La branche `j4` y est fusionnée et supprimée.
+- `j5` : plan 5 complet (tâches 1 à 11), créée depuis `main`. Non poussée. Démonstration de l'auteur faite. Restent la revue de fin de branche, puis la fusion dans `main` sur accord.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -27,6 +31,19 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
   - aucun `git push` sans accord ;
   - aucun chemin du profil Windows dans les fichiers, logs ou sorties ;
   - toute nouvelle dépendance est justifiée et validée par l'auteur.
+
+## Fait dans le plan 5 (J5)
+
+- Mémoire privée totale fenêtre ouverte : **340 Mo → 89 à 98 Mo**, aperçu compris (60 à 66 Mo dans le Gestionnaire des tâches). 8 processus → 5.
+- Options de WebView2 (`tauri.conf.json`) : sans GPU, GPU et réseau dans le processus principal, JavaScript `--lite-mode`, tas limité.
+- Aperçu dessiné dans la page de l'UI (plus d'iframe), avec la même scène que l'overlay d'OBS (`overlay/src/scene.ts`), à la taille du cadre et à 25 i/s (choix de l'auteur).
+- UI : seules les valeurs qui changent sont écrites dans la page ; pause réelle fenêtre réduite (signalée par l'app) : 1,8 à 2,6 % de CPU.
+- Journal `preshowbeat.log` (rotation, 3 fichiers de 2 Mo au plus, sans chemin ni titre), lien « Journaux » dans l'UI.
+- Arrêt chronométré dans le journal et borné à 2,5 s ; fermeture mesurée de 0,0 à 0,3 s.
+- `/user/logo` lisible par l'UI (CORS limité aux origines de l'app), lu hors du fil asynchrone.
+- Mineurs : révision d'image monotone (`logo_seq`), écritures `sync_all`, libellé de source sans ré-énumération, `psb-replay --beats` sans débordement.
+- Outil `tools/measure.ps1` : mémoire et CPU par processus, fermeture, processus résiduels.
+- Tests : 229 tests Rust, 34 de l'overlay et 30 de l'UI.
 
 ## Fait dans le plan 4 (J4)
 
@@ -71,25 +88,22 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Points ouverts
 
-- **Mémoire fenêtre ouverte** : mesurés à l'identique, J3 pèse 303 Mo et J4 de 331 à 362 Mo (privés, app et WebView2). Les 272 Mo de la note J3 venaient d'autres conditions.
-  - C'est un **anti-objectif franchi** : le spec § 2 cite « Empreinte d'un Electron (> 200 Mo RAM) ». La cible du § 9 (moins de 120 Mo) est aussi manquée.
-  - Le critère de J4 (« pas au-dessus de J3 ») n'est pas tenu : environ +35 Mo.
-  - Revenir sous 200 Mo est un **critère de sortie de J5** (décision de l'auteur). Pistes dans la note J4.
+- **CPU** (J5) : environ 9 à 10 % d'un cœur fenêtre ouverte sans musique, aperçu à 25 i/s ; avec musique, non remesuré à 25 i/s (9,2 % à 20 i/s, 13 à 14,5 % à 30 i/s). Le programme Rust seul est à la limite de sa cible de 2 % (0,8 à 2,7 % selon les mesures).
 - Breakdown qui persiste après un retour des basses non confirmé : une hausse d'énergie ultérieure peut donner un faux drop (défaut antérieur au calage).
 - Drops au ras du seuil (Starly 0:42, Take Me 1:09) : l'onde de choc part environ 0,4 s après le coup qui confirme le drop. Pas de réglage sûr trouvé (note J4).
 - Beats : calés en J4. Reste un silence de 2,3 s dans Loop à la sensibilité 0,5, juste avant son breakdown (kicks faibles). Voir la note J4.
-- Vérification manuelle en attente : brancher ou débrancher un casque pendant une capture de la sortie système.
+- Vérifications manuelles en attente : brancher ou débrancher un casque pendant une capture de la sortie système ; repli Windows 10 vu seulement par les tests (pas de moyen de le forcer sous Windows 11).
 - Points mineurs de la première revue, non repris :
   - `media_session_matches` en « contient » ;
   - allocation par bloc sur le thread de capture ;
-  - `Running` jamais émis après `Reattached` ;
   - arrêt du serveur avec un client bloqué non testé ;
   - `*.test.ts` hors vérification `tsc`.
 
 ## Suite
 
-1. J5 (robustesse, mémoire sous 200 Mo, mesures, logs fichier) : conception et plan 5 à rédiger et faire valider avant tout code.
-2. J6 (publication).
+1. Fin de J5 : revue de fin de branche, corrections, puis fusion de `j5` dans `main` sur accord. Push uniquement sur accord.
+2. J6 (publication). Le README et la licence restent à l'auteur : lui proposer le texte. À y faire figurer (demande de l'auteur, 2026-11-28) :
+   - seul l'aperçu de l'app tourne à 25 images par seconde ; l'overlay dans OBS (ou un autre logiciel de stream) peut tourner à 60 images par seconde, selon la cadence de la source navigateur.
 
 ### Après la V1 (idée de l'auteur, 2026-11-27)
 
