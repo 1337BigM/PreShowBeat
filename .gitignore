@@ -41,3 +41,6 @@ Thumbs.db
 
 # Morceaux CC0 sources (WAV volumineux) : seules leurs traces seront versionnées
 cc0-sources/
+
+# Sorties de l'outil de release (CI)
+dist-release/

@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # Les tags passent par release.yml, qui appelle ce workflow : pas de double exécution.
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read

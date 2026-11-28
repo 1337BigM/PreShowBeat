@@ -1,0 +1,59 @@
+name: Release
+
+# Un tag v* produit une release GitHub en brouillon : installeur NSIS et sa somme SHA-256.
+# La publication reste manuelle. Si le brouillon existe déjà : le supprimer, puis relancer le job.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Dépendances front et outil de build Tauri
+        run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build de l'installeur
+        run: npm run release:build
+      - name: Installeur
+        id: installer
+        run: |
+          $files = @(Get-ChildItem target/release/bundle/nsis -Filter *-setup.exe)
+          if ($files.Count -ne 1) { throw "Attendu exactement un installeur, trouvé $($files.Count)" }
+          "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
+          "name=$($files[0].Name)" >> $env:GITHUB_OUTPUT
+      - name: Notes et somme SHA-256
+        id: prep
+        env:
+          TAG: ${{ github.ref_name }}
+          INSTALLER: ${{ steps.installer.outputs.path }}
+        run: node tools/release/prepare.ts --tag "$env:TAG" --installer "$env:INSTALLER" --out dist-release
+      - name: Release en brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          INSTALLER: ${{ steps.installer.outputs.path }}
+          NAME: ${{ steps.installer.outputs.name }}
+          PRERELEASE: ${{ steps.prep.outputs.prerelease }}
+        run: |
+          $pre = @()
+          if ($env:PRERELEASE -eq "true") { $pre = @("--prerelease") }
+          gh release create "$env:TAG" "$env:INSTALLER" "dist-release/$env:NAME.sha256" `
+            --draft --title "PreShowBeat $env:TAG" --notes-file dist-release/notes.md @pre
+          if ($LASTEXITCODE -ne 0) { throw "gh release create a échoué (brouillon déjà existant ?)" }
