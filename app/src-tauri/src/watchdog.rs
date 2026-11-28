@@ -16,6 +16,26 @@ pub fn arm(limit: Duration, on_timeout: impl FnOnce() + Send + 'static) {
         });
 }
 
+/// Garde-fou armé au plus une fois : à la demande de fermeture (avant la destruction de la
+/// fenêtre et de WebView2), puis de nouveau à la sortie sans effet.
+pub struct Once {
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl Once {
+    pub const fn new() -> Self {
+        Once {
+            armed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub fn arm(&self, limit: Duration, on_timeout: impl FnOnce() + Send + 'static) {
+        if !self.armed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            arm(limit, on_timeout);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,6 +64,21 @@ mod tests {
         let start = Instant::now();
         arm(Duration::from_secs(5), || {});
         assert!(start.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn armed_once_even_if_asked_twice() {
+        // Fermeture demandée (fenêtre), puis sortie (app) : un seul délai, celui du début.
+        let once = Once::new();
+        let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..3 {
+            let f = fired.clone();
+            once.arm(Duration::from_millis(20), move || {
+                f.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(fired.load(Ordering::SeqCst), 1);
     }
 
     #[test]

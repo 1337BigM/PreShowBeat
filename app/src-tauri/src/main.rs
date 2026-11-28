@@ -129,13 +129,21 @@ mod app {
 
     /// Fermeture : commandes en cours terminées, capture arrêtée, réglages écrits, serveur
     /// arrêté.
-    fn shutdown(app: &tauri::AppHandle) {
-        let start = std::time::Instant::now();
-        // Garde-fou : quoi qu'il bloque ensuite (capture, WebView2), le processus se termine.
-        watchdog::arm(watchdog::SHUTDOWN_LIMIT, || {
+    /// Garde-fou de l'arrêt, armé dès la demande de fermeture (fenêtre fermée ou « Quitter »),
+    /// donc avant la destruction de WebView2 : quoi qu'il bloque ensuite, le processus se
+    /// termine. Une seule fois par lancement.
+    static SHUTDOWN_GUARD: watchdog::Once = watchdog::Once::new();
+
+    fn arm_shutdown_guard() {
+        SHUTDOWN_GUARD.arm(watchdog::SHUTDOWN_LIMIT, || {
             tracing::warn!("arrêt trop long : sortie forcée");
             std::process::exit(0);
         });
+    }
+
+    fn shutdown(app: &tauri::AppHandle) {
+        let start = std::time::Instant::now();
+        arm_shutdown_guard();
         let state = app.state::<AppState>();
         let stopped = state.worker.as_ref().and_then(|w| w.shutdown());
         let controller_ms = start.elapsed().as_millis();
@@ -174,6 +182,10 @@ mod app {
                 // prévenue par WebView2). La réduction arrive comme un redimensionnement.
                 let tracker = Mutex::new(MinimizeTracker::default());
                 move |window, event| {
+                    // Fenêtre unique, pas d'icône de barre des tâches : la fermer, c'est quitter.
+                    if let WindowEvent::CloseRequested { .. } = event {
+                        arm_shutdown_guard();
+                    }
                     if let WindowEvent::Resized(_) = event
                         && let Ok(minimized) = window.is_minimized()
                         && let Some(m) = tracker.lock().ok().and_then(|mut t| t.update(minimized))
@@ -197,10 +209,10 @@ mod app {
             ])
             .build(tauri::generate_context!())
             .expect("initialisation de l'application");
-        app.run(|app, event| {
-            if let RunEvent::Exit = event {
-                shutdown(app);
-            }
+        app.run(|app, event| match event {
+            RunEvent::ExitRequested { .. } => arm_shutdown_guard(),
+            RunEvent::Exit => shutdown(app),
+            _ => {}
         });
     }
 }
