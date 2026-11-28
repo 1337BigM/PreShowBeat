@@ -8,6 +8,11 @@ export interface Handlers {
   onClose(): void;
 }
 
+/** Rôle annoncé au serveur : `?preview=1` est un aperçu, pas un client OBS. */
+export function roleFromSearch(search: string): "overlay" | "preview" {
+  return new URLSearchParams(search).get("preview") === "1" ? "preview" : "overlay";
+}
+
 /** 1 s, 2 s, 4 s, puis 5 s au maximum. */
 export function nextDelayMs(attempt: number): number {
   return Math.min(1000 * 2 ** attempt, 5000);

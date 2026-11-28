@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { connect, nextDelayMs } from "./connection.ts";
+import { connect, nextDelayMs, roleFromSearch } from "./connection.ts";
+
+test("roleFromSearch : ?preview=1 s'annonce comme aperçu", () => {
+  assert.equal(roleFromSearch("?preview=1"), "preview");
+  assert.equal(roleFromSearch("?a=b&preview=1"), "preview");
+  assert.equal(roleFromSearch(""), "overlay");
+  assert.equal(roleFromSearch("?preview=0"), "overlay");
+  assert.equal(roleFromSearch("?preview"), "overlay");
+});
 
 test("backoff 1 s, 2 s, 4 s puis plafond 5 s", () => {
   assert.deepEqual([0, 1, 2, 3, 9].map(nextDelayMs), [1000, 2000, 4000, 5000, 5000]);

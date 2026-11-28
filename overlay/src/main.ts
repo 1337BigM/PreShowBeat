@@ -1,7 +1,8 @@
 // Point d'entrée de l'overlay chargé par OBS (Source Navigateur).
 // L'aperçu de l'app ne charge plus cette page : il dessine la même scène dans l'UI.
+// `?preview=1` reste servi (conception générale § 7.1) et ne compte pas comme client OBS.
 
-import { connect } from "./connection.ts";
+import { connect, roleFromSearch } from "./connection.ts";
 import { H, W } from "./render.ts";
 import { Scene } from "./scene.ts";
 
@@ -18,7 +19,7 @@ connect(
     onOpen: () => scene.setConnected(true),
     onClose: () => scene.setConnected(false),
   },
-  "overlay",
+  roleFromSearch(location.search),
 );
 
 let last = performance.now();
