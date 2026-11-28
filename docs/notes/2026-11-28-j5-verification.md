@@ -40,3 +40,11 @@ Remarques sur le départ :
 - Contenu vérifié : démarrage (version, build Windows, capture par application), port de l'overlay, changements d'état de la capture avec le nom de la source, arrêt. Aucun chemin, aucun titre ni artiste.
 - `tracing-subscriber` ajouté sans `env-filter` (qui aurait tiré de nouvelles dépendances) : niveau fixé par `PRESHOWBEAT_LOG=debug`.
 - Lien « Journaux » dans la barre d'actions : ouvre l'Explorateur sur le dossier (à vérifier par l'auteur).
+
+## Fermeture (tâche 9)
+
+- Chaque arrêt écrit sa durée dans le journal (contrôleur : commandes, capture, réglages ; serveur).
+- Enquête : 28 fermetures, dont 10 avec un overlay connecté comme OBS. Sortie du processus en 0,0 à 0,3 s, arrêt interne de 11 à 262 ms, aucun processus résiduel. La fermeture de plus de 15 s vue une fois pendant les essais du 2026-11-28 (variante sans iframe, options passées par variable d'environnement) **ne s'est pas reproduite** : cause non trouvée.
+- Garde-fou ajouté quelle que soit la cause : si l'arrêt dépasse 2,5 s, une ligne est écrite dans le journal et le processus se termine. Les réglages sont écrits au début de l'arrêt, avant ce délai.
+- Faux « 12 processus résiduels » sur une fermeture : Windows avait réutilisé un numéro de processus, et des processus étrangers à l'app avaient été pris pour des enfants. `tools/measure.ps1` exige désormais qu'un enfant soit né après son parent.
+- Fermeture en plein décompte : à vérifier par l'auteur pendant la démonstration.

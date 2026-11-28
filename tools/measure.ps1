@@ -36,13 +36,17 @@ $root = Start-Process -FilePath $Exe -PassThru
 
 function Get-TreeIds {
   $all = Get-CimInstance Win32_Process
+  $born = @{}
+  foreach ($q in $all) { $born[[int]$q.ProcessId] = $q.CreationDate }
   $ids = New-Object System.Collections.Generic.List[int]
   $ids.Add([int]$root.Id)
   $changed = $true
   while ($changed) {
     $changed = $false
     foreach ($q in $all) {
-      if ($ids.Contains([int]$q.ParentProcessId) -and -not $ids.Contains([int]$q.ProcessId)) {
+      $parent = [int]$q.ParentProcessId
+      # Windows réutilise les numéros de processus : un vrai enfant est né après son parent.
+      if ($ids.Contains($parent) -and -not $ids.Contains([int]$q.ProcessId) -and $q.CreationDate -ge $born[$parent]) {
         $ids.Add([int]$q.ProcessId); $changed = $true
       }
     }

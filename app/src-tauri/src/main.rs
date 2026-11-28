@@ -3,6 +3,7 @@
 
 mod journal;
 mod notice;
+mod watchdog;
 mod window;
 
 #[cfg(windows)]
@@ -31,7 +32,7 @@ mod app {
 
     use crate::commands::{self, AppState};
     use crate::window::{MINIMIZED_EVENT, MinimizeTracker};
-    use crate::{journal, notice};
+    use crate::{journal, notice, watchdog};
 
     /// Origines de la WebView de l'app, autorisées sur `/ws` (UI de contrôle).
     const WEBVIEW_ORIGINS: &[&str] = &[
@@ -112,12 +113,33 @@ mod app {
     /// Fermeture : commandes en cours terminées, capture arrêtée, réglages écrits, serveur
     /// arrêté.
     fn shutdown(app: &tauri::AppHandle) {
+        let start = std::time::Instant::now();
+        // Garde-fou : quoi qu'il bloque ensuite (capture, WebView2), le processus se termine.
+        watchdog::arm(watchdog::SHUTDOWN_LIMIT, || {
+            tracing::warn!("arrêt trop long : sortie forcée");
+            std::process::exit(0);
+        });
         let state = app.state::<AppState>();
-        if let Some((_, server)) = state.worker.as_ref().and_then(|w| w.shutdown())
-            && let Ok(server) = Arc::try_unwrap(server)
-        {
-            tauri::async_runtime::block_on(server.shutdown());
+        let stopped = state.worker.as_ref().and_then(|w| w.shutdown());
+        let controller_ms = start.elapsed().as_millis();
+        let mut server_ms = 0;
+        if let Some((result, server)) = stopped {
+            if let Err(e) = result {
+                tracing::warn!("arrêt du contrôleur : {e}");
+            }
+            match Arc::try_unwrap(server) {
+                Ok(server) => {
+                    let t = std::time::Instant::now();
+                    tauri::async_runtime::block_on(server.shutdown());
+                    server_ms = t.elapsed().as_millis();
+                }
+                Err(_) => tracing::warn!("serveur encore référencé : non arrêté proprement"),
+            }
         }
+        tracing::info!(
+            "arrêt en {} ms (contrôleur {controller_ms} ms, serveur {server_ms} ms)",
+            start.elapsed().as_millis()
+        );
     }
 
     pub fn run() {
