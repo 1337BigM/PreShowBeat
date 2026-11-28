@@ -205,7 +205,7 @@ impl Saver {
     }
 
     /// Écrit ce qui est en attente, joint le thread ; renvoie la dernière erreur d'écriture.
-    pub fn finish(mut self) -> io::Result<()> {
+    pub fn finish(&mut self) -> io::Result<()> {
         let _ = self.tx.send(SaveMsg::Finish);
         match self.thread.take().map(JoinHandle::join) {
             Some(Ok(r)) => r,

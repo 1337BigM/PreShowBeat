@@ -254,9 +254,11 @@ impl Controller {
 
     /// Arrête la capture et écrit les réglages en attente ; le serveur reste à l'appelant.
     pub fn shutdown(mut self) -> Result<(), ControlError> {
+        // Réglages d'abord : l'arrêt de la capture peut tarder, et l'app coupe le processus
+        // si l'arrêt dure trop (garde-fou) ; rien ne doit alors être perdu.
+        let saved = self.saver.finish();
         let engine = self.stop_engine();
         self.server.set_capture(CaptureState::Stopped, None);
-        let saved = self.saver.finish();
         engine?;
         Ok(saved?)
     }

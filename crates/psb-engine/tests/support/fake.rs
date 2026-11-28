@@ -49,6 +49,8 @@ pub struct FakeBackend {
     first_status: CaptureStatus,
     /// Vrai quand tous les blocs ont été poussés.
     pub done: Arc<AtomicBool>,
+    /// Durée d'un `stop()` lent (capture qui tarde à s'arrêter).
+    stop_delay: Option<Duration>,
 }
 
 impl FakeBackend {
@@ -64,6 +66,7 @@ impl FakeBackend {
             tail_discontinuities: 0,
             first_status: CaptureStatus::Running,
             done: Arc::new(AtomicBool::new(false)),
+            stop_delay: None,
         }
     }
     /// Après le dernier bloc : `discontinuities` trous signalés puis `status`.
@@ -84,6 +87,12 @@ impl FakeBackend {
     #[allow(dead_code)]
     pub fn starting_with(mut self, status: CaptureStatus) -> Self {
         self.first_status = status;
+        self
+    }
+    /// `stop()` met `d` à rendre la main. Utilisé par psb-control (arrêt lent).
+    #[allow(dead_code)]
+    pub fn slow_stop(mut self, d: Duration) -> Self {
+        self.stop_delay = Some(d);
         self
     }
     /// Drapeau levé par `stop()`. Utilisé par psb-control.
@@ -151,6 +160,9 @@ impl AudioBackend for FakeBackend {
         Ok(self.format)
     }
     fn stop(&mut self) {
+        if let Some(d) = self.stop_delay {
+            std::thread::sleep(d);
+        }
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();

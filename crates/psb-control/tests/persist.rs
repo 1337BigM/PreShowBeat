@@ -54,7 +54,7 @@ fn future_version_and_unknown_fields_are_tolerated() {
 #[test]
 fn saves_are_coalesced() {
     let store = MemoryStore::default();
-    let saver = Saver::spawn(Box::new(store.clone()), Duration::from_millis(100));
+    let mut saver = Saver::spawn(Box::new(store.clone()), Duration::from_millis(100));
     for i in 1..=20 {
         saver.save(with_sensitivity(i as f32 / 20.0));
     }
@@ -69,7 +69,7 @@ fn saves_are_coalesced() {
 #[test]
 fn finish_writes_pending_immediately() {
     let store = MemoryStore::default();
-    let saver = Saver::spawn(Box::new(store.clone()), Duration::from_secs(10));
+    let mut saver = Saver::spawn(Box::new(store.clone()), Duration::from_secs(10));
     saver.save(with_sensitivity(0.9));
     let t0 = Instant::now();
     saver.finish().unwrap();

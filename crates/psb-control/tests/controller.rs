@@ -808,3 +808,36 @@ fn label_for_uses_known_sources() {
     );
     assert_eq!(c.snapshot().source_label.as_deref(), Some("A"));
 }
+
+#[test]
+fn settings_are_saved_before_capture_stops() {
+    // Capture lente à s'arrêter (le cas visé par le garde-fou de l'app, qui coupe le
+    // processus après 2,5 s) : le dernier réglage doit déjà être sur le disque.
+    let (rig, mut c) = rig_with(
+        vec![system(), app("A.exe", true)],
+        true,
+        Box::new(|| Ok(verse(20.0).slow_stop(Duration::from_secs(3)))),
+        Persisted::default(),
+        LoadOutcome::Fresh,
+        // Écriture regroupée bien plus longue que le test : seul l'arrêt peut l'avoir faite.
+        Duration::from_secs(30),
+    );
+    c.select_source(a()).unwrap();
+    c.update_settings(&SettingsPatch {
+        analysis: Some(AnalysisPatch {
+            smoothing: Some(0.9),
+            ..Default::default()
+        }),
+        visual: None,
+    });
+    let stopping = std::thread::spawn(move || c.shutdown());
+    assert!(
+        wait_until(Duration::from_secs(1), || {
+            rig.store
+                .last()
+                .is_some_and(|p| p.settings.analysis.smoothing == 0.9)
+        }),
+        "réglage non écrit avant l'arrêt de la capture"
+    );
+    stopping.join().unwrap().unwrap();
+}
