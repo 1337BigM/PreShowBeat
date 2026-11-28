@@ -2,15 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PREVIEW_FPS, canvasSize, nextFrame } from "./preview.ts";
 
-test("le tampon suit la taille affichée et l'échelle de l'écran", () => {
-  const s = canvasSize(430, 242, 1.5);
+test("le tampon prend les pixels réels de la zone de contenu quand le navigateur les donne", () => {
+  // Zone de contenu du canevas en pixels de l'écran : correspondance exacte, 1:1.
+  const s = canvasSize([{ inlineSize: 645, blockSize: 363 }], { inlineSize: 430, blockSize: 241.875 }, 1.5);
   assert.equal(s.width, 645);
   assert.equal(s.height, 363);
   assert.ok(Math.abs(s.scale - 645 / 1920) < 1e-9);
 });
 
+test("sans pixels réels, le tampon suit la zone de contenu × échelle de l'écran", () => {
+  const s = canvasSize(undefined, { inlineSize: 430, blockSize: 241.875 }, 1.25);
+  assert.equal(s.width, 538);
+  assert.equal(s.height, 302);
+});
+
 test("une taille nulle ne donne jamais un tampon vide", () => {
-  const s = canvasSize(0, 0, 1);
+  const s = canvasSize(undefined, { inlineSize: 0, blockSize: 0 }, 1);
   assert.equal(s.width, 1);
   assert.equal(s.height, 1);
   assert.ok(s.scale > 0);
