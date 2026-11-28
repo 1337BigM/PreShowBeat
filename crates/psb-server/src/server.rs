@@ -262,18 +262,35 @@ fn serve_asset(shared: &Shared, path: &str) -> Response {
 }
 
 /// Image centrale : jamais mise en cache (l'overlay la recharge à chaque révision).
-async fn user_logo(State(shared): State<Arc<Shared>>) -> Response {
-    match shared.logo.as_ref().and_then(|l| l.get()) {
-        Some(png) => (
-            [
-                (header::CONTENT_TYPE, "image/png"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            png,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+/// Image centrale. Lue hors du fil asynchrone (la source peut lire le disque). L'UI de
+/// l'app, servie par Tauri, la charge depuis une autre origine : CORS accordé à ses seules
+/// origines configurées, comme pour `/ws`.
+async fn user_logo(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    let source = shared.logo.clone();
+    let png = tokio::task::spawn_blocking(move || source.and_then(|l| l.get()))
+        .await
+        .ok()
+        .flatten();
+    let Some(png) = png else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        png,
+    )
+        .into_response();
+    if let Some(origin) = header(&headers, header::ORIGIN)
+        && shared.allowed_origins.iter().any(|o| o == origin)
+        && let Ok(value) = header::HeaderValue::from_str(origin)
+    {
+        let h = response.headers_mut();
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+        h.insert(header::VARY, header::HeaderValue::from_static("origin"));
     }
+    response
 }
 
 async fn index(State(shared): State<Arc<Shared>>) -> Response {

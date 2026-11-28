@@ -578,3 +578,79 @@ async fn logo_refuses_foreign_host() {
     assert_eq!(raw_status(srv.port(), "/user/logo", "evil.com").await, 403);
     srv.shutdown().await;
 }
+
+// --- /user/logo lisible par l'UI de l'app (J5 : aperçu dessiné dans la page) ---
+
+async fn server_with_logo_origins(origins: &[&str]) -> ServerHandle {
+    let logo = Arc::new(MemoryLogo(std::sync::Mutex::new(Some(PNG.to_vec()))));
+    start(
+        ServerConfig {
+            ports: 0..=0,
+            assets: assets(true),
+            allowed_origins: origins.iter().map(|o| o.to_string()).collect(),
+            logo: Some(logo as Arc<dyn psb_server::LogoSource>),
+        },
+        Settings::default(),
+    )
+    .await
+    .unwrap()
+}
+
+/// GET avec un en-tête Origin facultatif ; renvoie (code, en-têtes en minuscules).
+async fn get_with_origin(port: u16, path: &str, origin: Option<&str>) -> (u16, String) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let origin = origin
+        .map(|o| format!("Origin: {o}\r\n"))
+        .unwrap_or_default();
+    s.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{origin}Connection: close\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
+    let code = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (code, head)
+}
+
+#[tokio::test]
+async fn logo_allows_configured_webview_origin() {
+    let srv = server_with_logo_origins(&["http://tauri.localhost"]).await;
+    let (code, head) =
+        get_with_origin(srv.port(), "/user/logo?v=1", Some("http://tauri.localhost")).await;
+    assert_eq!(code, 200);
+    assert!(
+        head.contains("access-control-allow-origin: http://tauri.localhost"),
+        "{head}"
+    );
+    assert!(head.contains("vary: origin"), "{head}");
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn logo_has_no_cors_for_other_origins() {
+    let srv = server_with_logo_origins(&["http://tauri.localhost"]).await;
+    for origin in [
+        Some("http://evil.example"),
+        Some("http://tauri.localhost.evil"),
+        None,
+    ] {
+        let (code, head) = get_with_origin(srv.port(), "/user/logo", origin).await;
+        assert_eq!(code, 200, "{origin:?}");
+        assert!(
+            !head.contains("access-control-allow-origin"),
+            "{origin:?} : {head}"
+        );
+    }
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn logo_with_allowed_origin_still_checks_host() {
+    let srv = server_with_logo_origins(&["http://tauri.localhost"]).await;
+    assert_eq!(raw_status(srv.port(), "/user/logo", "evil.com").await, 403);
+    srv.shutdown().await;
+}
