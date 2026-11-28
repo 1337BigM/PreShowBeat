@@ -1,6 +1,7 @@
 // Pas de console en version finale.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod journal;
 mod notice;
 mod window;
 
@@ -29,8 +30,8 @@ mod app {
     use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
     use crate::commands::{self, AppState};
-    use crate::notice;
     use crate::window::{MINIMIZED_EVENT, MinimizeTracker};
+    use crate::{journal, notice};
 
     /// Origines de la WebView de l'app, autorisées sur `/ws` (UI de contrôle).
     const WEBVIEW_ORIGINS: &[&str] = &[
@@ -42,6 +43,20 @@ mod app {
     const SAVE_DELAY: Duration = Duration::from_millis(500);
 
     fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+        // Journal d'abord : tout ce qui suit peut y écrire. Sans journal, l'app démarre quand même.
+        if let Ok(log_dir) = app.path().app_log_dir() {
+            journal::init(&log_dir);
+        }
+        let build = psb_audio::windows_build();
+        tracing::info!(
+            "démarrage : PreShowBeat {}, Windows build {build}, capture par application {}",
+            env!("CARGO_PKG_VERSION"),
+            if psb_audio::supports_app_capture(build) {
+                "prise en charge"
+            } else {
+                "non prise en charge"
+            },
+        );
         let dir = app.path().app_config_dir()?;
         let (persisted, outcome) = load(&FileStore::new(dir.clone()));
         let last_notice = Arc::new(Mutex::new(None));
@@ -60,6 +75,7 @@ mod app {
                 let handle = app.handle().clone();
                 let last = last_notice.clone();
                 let on_notice = Arc::new(move |n: Notice| {
+                    journal::log_notice(&n);
                     let text = notice::text(&n);
                     if let Ok(mut l) = last.lock() {
                         *l = Some(text.clone());
@@ -80,7 +96,10 @@ mod app {
                 drop(worker.call(|c| c.auto_start()));
                 (Some(Arc::new(worker)), None)
             }
-            Err(e) => (None, Some(e.to_string())),
+            Err(e) => {
+                tracing::error!("serveur non démarré : {e}");
+                (None, Some(e.to_string()))
+            }
         };
         app.manage(AppState {
             worker,
@@ -135,6 +154,7 @@ mod app {
                 commands::start_countdown,
                 commands::reset_countdown,
                 commands::quit,
+                commands::open_log_dir,
             ])
             .build(tauri::generate_context!())
             .expect("initialisation de l'application");

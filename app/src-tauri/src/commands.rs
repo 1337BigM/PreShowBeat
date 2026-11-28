@@ -88,6 +88,23 @@ pub fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Ouvre l'Explorateur sur le dossier des journaux (aucun chemin renvoyé à l'UI).
+#[tauri::command]
+pub fn open_log_dir(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_log_dir()
+        .map_err(|_| "dossier des journaux introuvable".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|_| "dossier des journaux inaccessible".to_string())?;
+    // explorer.exe renvoie un code non nul même quand il réussit : seul le lancement compte.
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "ouverture du dossier des journaux impossible".to_string())
+}
+
 /// Image centrale : corps binaire de l'`invoke` (PNG déjà réduit à 512×512 par l'UI).
 #[tauri::command]
 pub async fn set_logo(

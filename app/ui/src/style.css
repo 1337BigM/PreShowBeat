@@ -46,6 +46,7 @@ button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.icon { padding: 6px 10px; }
 button.secondary { color: var(--muted); }
+button.link { margin-right: auto; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; cursor: pointer; }
 code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
 
 .meter { height: 8px; margin-top: 8px; border-radius: 4px; background: var(--panel); overflow: hidden; }

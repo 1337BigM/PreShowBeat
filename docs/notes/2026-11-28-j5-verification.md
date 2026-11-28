@@ -33,3 +33,10 @@ Remarques sur le départ :
 - Mémoire privée : 89 à 96 Mo (cible ≤ 110 Mo) ; Gestionnaire des tâches : 60 à 64 Mo (objectif < 80 Mo).
 - CPU fenêtre réduite : 1,8 % (cible ≤ 3 %). La réduction est bien signalée par l'app (`WindowEvent::Resized`) : pas besoin de sonder l'état.
 - CPU fenêtre ouverte, **sans musique** : 7,3 à 13,2 % sur quatre mesures (cible ≤ 10 % avec musique). La mesure avec musique demande l'auteur (lecteur en marche) : faite à la démonstration de la tâche 9.
+
+## Journal (tâche 8)
+
+- `preshowbeat.log` dans le dossier de journaux de l'app ; après 4 lancements, 3 fichiers (`.log`, `.1.log`, `.2.log`).
+- Contenu vérifié : démarrage (version, build Windows, capture par application), port de l'overlay, changements d'état de la capture avec le nom de la source, arrêt. Aucun chemin, aucun titre ni artiste.
+- `tracing-subscriber` ajouté sans `env-filter` (qui aurait tiré de nouvelles dépendances) : niveau fixé par `PRESHOWBEAT_LOG=debug`.
+- Lien « Journaux » dans la barre d'actions : ouvre l'Explorateur sur le dossier (à vérifier par l'auteur).

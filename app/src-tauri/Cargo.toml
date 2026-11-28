@@ -21,3 +21,6 @@ serde_json = "1"
 # custom-protocol : l'UI est servie depuis app/ui/dist embarqué, même avec `cargo run`.
 tauri = { version = "2.12.7", features = ["custom-protocol"] }
 tauri-plugin-single-instance = "2.5.5"
+# Journal dans un fichier (J5, validé par l'auteur) : sans couleurs ni filtre par variable.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

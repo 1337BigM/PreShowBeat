@@ -39,6 +39,7 @@ export const selectSource = (source: string) => tauri().core.invoke<Snapshot>("s
 export const stopCapture = () => tauri().core.invoke<Snapshot>("stop_capture");
 export const updateSettings = (patch: SettingsPatch) => tauri().core.invoke<Settings>("update_settings", { patch });
 export const quit = () => tauri().core.invoke<void>("quit");
+export const openLogDir = () => tauri().core.invoke<void>("open_log_dir");
 export const onNotice = (cb: (text: string) => void) =>
   tauri().event.listen<string>("psb://notice", (e) => cb(e.payload));
 /** Fenêtre réduite (`true`) ou rouverte (`false`) : envoyé par l'app, WebView2 ne le dit pas à la page. */

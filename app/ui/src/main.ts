@@ -291,6 +291,10 @@ $("#quit").addEventListener("click", () => {
   api.quit().catch(report);
 });
 
+$("#open-logs").addEventListener("click", () => {
+  api.openLogDir().catch(report);
+});
+
 // Pause quand la fenêtre est cachée ou réduite (la capture, le serveur et OBS continuent).
 let hidden = false;
 let minimized = false;

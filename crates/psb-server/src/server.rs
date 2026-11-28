@@ -131,6 +131,9 @@ impl ServerHandle {
 
     /// Décime à 60 Hz ; tout drop est transmis immédiatement.
     pub fn publish_frame(&self, f: &AnalysisFrame) {
+        if let Some(d) = f.drop {
+            tracing::info!("drop à {} ms, intensité {:.2}", d.t_ms, d.intensity);
+        }
         let out = self
             .shared
             .decimator
@@ -154,6 +157,11 @@ impl ServerHandle {
 
     /// Met à jour l'état de capture et le diffuse à tous les clients.
     pub fn set_capture(&self, state: CaptureState, source: Option<String>) {
+        // Libellé de la source (nom d'application ou de sortie), jamais un chemin.
+        tracing::info!(
+            "capture : {state:?} ({})",
+            source.as_deref().unwrap_or("aucune source")
+        );
         *self.shared.capture.lock().expect("verrou de statut") = (state, source);
         self.shared
             .broadcast(&ServerMsg::Status(self.shared.status()));
