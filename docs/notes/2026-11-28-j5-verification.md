@@ -1,0 +1,18 @@
+# Vérification J5 — robustesse et sobriété
+
+Date : 2026-11-28 · Branche `j5` · Plan : `docs/plans/2026-11-28-j5-robustesse.md` · Conception : `docs/specs/2026-11-28-j5-robustesse-design.md`
+
+## Mesures
+
+Toutes faites avec `tools/measure.ps1`, sur l'exécutable release, sans musique sauf mention contraire.
+- « Privée » : mémoire privée engagée, totale (app et processus WebView2).
+- « Gestionnaire » : plage de travail privée, la colonne « Mémoire » du Gestionnaire des tâches.
+- CPU : moyenne sur 20 s, en % d'un cœur.
+
+| Étape | Privée | Gestionnaire | CPU ouverte | CPU réduite | App Rust | Fermeture |
+|---|---|---|---|---|---|---|
+| Départ (J4) | 340 Mo | 181 Mo | 19,5 % | 46,9 % | 2,5–3,0 % | 0,3 s, 0 résiduel |
+
+Remarques sur le départ :
+- Le CPU fenêtre ouverte varie beaucoup d'une mesure à l'autre (19,5 % ici, 43 à 63 % lors des essais) ; fenêtre réduite, il **monte** (rien ne se met en pause).
+- Répartition : GPU 141 Mo, page de l'UI 96 Mo, processus principal de WebView2 36 Mo, iframe de l'aperçu 33 Mo, réseau 13 Mo, app Rust 10 Mo, stockage 7 Mo, plantages 3,5 Mo.
