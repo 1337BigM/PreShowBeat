@@ -1,12 +1,14 @@
 {
   "name": "preshowbeat",
   "private": true,
+  "type": "module",
   "workspaces": [
     "overlay",
     "app/ui"
   ],
   "scripts": {
     "tauri": "tauri",
+    "test:release": "node --test \"tools/release/*.test.ts\"",
     "release:build": "npm run build -w overlay && npm run build -w app/ui && tauri build"
   },
   "devDependencies": {

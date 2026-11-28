@@ -24,6 +24,8 @@ jobs:
         run: npm run build -w overlay
       - name: Tests de l'UI de l'app
         run: npm test -w app/ui
+      - name: Tests de l'outil de release
+        run: npm run test:release
       - name: Build de l'UI (embarquée par l'app Tauri)
         run: npm run build -w app/ui
       - uses: dtolnay/rust-toolchain@stable
