@@ -1,6 +1,6 @@
-# État du projet et suite — J4 codé, démo de l'auteur à faire
+# État du projet et suite — J4 terminé, suite : J5
 
-Date : 2026-11-27 · Document de reprise : à lire en premier.
+Date : 2026-11-28 · Document de reprise : à lire en premier.
 
 ## Documents de référence
 
@@ -9,18 +9,17 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - Plan 2 (J2 + J2b, terminé) : `docs/plans/2026-11-27-j2-j2b-prototype-et-calage.md`
 - Plan 3 (J3, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j3-application-tauri.md`
 - Conception J4 : `docs/specs/2026-11-27-j4-theme-pulse-design.md`
-- Plan 4 (J4, codé sur la branche `j4`) : `docs/plans/2026-11-27-j4-theme-pulse.md`
+- Plan 4 (J4, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j4-theme-pulse.md`
 - Notes :
   - `docs/notes/2026-11-27-j0-capture.md` ;
   - `docs/notes/2026-11-27-j2-verification.md` ;
   - `docs/notes/2026-11-27-j2b-calage.md` ;
   - `docs/notes/2026-11-27-j3-verification.md` ;
-  - `docs/notes/2026-11-27-j4-verification.md` (**à lire pour la démo J4**).
+  - `docs/notes/2026-11-27-j4-verification.md` (retour de démonstration inclus).
 
 ## Branches et dépôt
 
-- `main` : J0 à J3. Poussée sur le dépôt privé `origin` (GitHub).
-- `j4` : plan 4 complet (tâches 1 à 10), créée depuis `main`, avec `main` 83d1117 fusionné. Non poussée. Revue de fin de branche faite et corrigée. Restent la démonstration de l'auteur, puis la fusion dans `main` sur accord.
+- `main` : J0 à J4. Poussée sur le dépôt privé `origin` (GitHub). La branche `j4` y est fusionnée et supprimée.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -38,7 +37,8 @@ Date : 2026-11-27 · Document de reprise : à lire en premier.
 - UI : disposition, titre, image, mode repos, compte à rebours (durée, lancer, remise à zéro, état), texte de fin.
 - Calage des beats : flux cumulé sur 4 sauts, plancher réglé par la sensibilité. Drops de référence inchangés.
 - Revue de fin de branche faite : faux drops au-delà de la sensibilité 0,5, saisies de l'UI et titre long corrigés. Mineurs reportés, listés dans la note J4.
-- Tests : 208 tests Rust, 26 de l'overlay et 18 de l'UI.
+- Démonstration de l'auteur dans OBS faite. Deux retours corrigés : drops francs confirmés en 0,1 s (effet 2 fois plus tôt), barres du cercle 25 % plus amples.
+- Tests : 210 tests Rust, 29 de l'overlay et 18 de l'UI.
 
 ## Fait dans le plan 3 (tâches 1 à 9)
 
@@ -76,6 +76,7 @@ Points ouverts de J2 **clos** par le plan 3 :
   - Le critère de J4 (« pas au-dessus de J3 ») n'est pas tenu : environ +35 Mo.
   - Revenir sous 200 Mo est un **critère de sortie de J5** (décision de l'auteur). Pistes dans la note J4.
 - Breakdown qui persiste après un retour des basses non confirmé : une hausse d'énergie ultérieure peut donner un faux drop (défaut antérieur au calage).
+- Drops au ras du seuil (Starly 0:42, Take Me 1:09) : l'onde de choc part environ 0,4 s après le coup qui confirme le drop. Pas de réglage sûr trouvé (note J4).
 - Beats : calés en J4. Reste un silence de 2,3 s dans Loop à la sensibilité 0,5, juste avant son breakdown (kicks faibles). Voir la note J4.
 - Vérification manuelle en attente : brancher ou débrancher un casque pendant une capture de la sortie système.
 - Points mineurs de la première revue, non repris :
@@ -87,10 +88,8 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Suite
 
-1. Fin de J4 :
-   - démonstration de l'auteur dans OBS (liste dans la note J4) ;
-   - fusion de `j4` dans `main` sur accord. Push uniquement sur accord.
-2. J5 (robustesse, mémoire sous 200 Mo, mesures, logs fichier), puis J6 (publication).
+1. J5 (robustesse, mémoire sous 200 Mo, mesures, logs fichier) : conception et plan 5 à rédiger et faire valider avant tout code.
+2. J6 (publication).
 
 ### Après la V1 (idée de l'auteur, 2026-11-27)
 
