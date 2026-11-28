@@ -16,7 +16,8 @@
         "height": 640,
         "minWidth": 760,
         "minHeight": 560,
-        "center": true
+        "center": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --in-process-gpu --enable-features=NetworkServiceInProcess2 --js-flags=\"--lite-mode --max-semi-space-size=1 --max-old-space-size=16\""
       }
     ],
     "security": {
