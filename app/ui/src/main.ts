@@ -23,6 +23,7 @@ import {
 } from "./labels.ts";
 import { applyMessage, initialLive, tick } from "./live.ts";
 import { DomWriter, quantize } from "./dom.ts";
+import { LiveGate } from "./pause.ts";
 import { PREVIEW_FPS, Preview, nextFrame } from "./preview.ts";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -44,6 +45,8 @@ let wsUrl: string | null = null;
 let stopWs: (() => void) | null = null;
 let raf = 0;
 let preview: Preview | null = null;
+/** Animation et WebSocket : seulement après le démarrage, fenêtre visible et non réduite. */
+const gate = new LiveGate(startLive, stopLive);
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 function notify(text: string): void {
@@ -182,7 +185,7 @@ async function init(): Promise<void> {
   preview = new Preview($<HTMLCanvasElement>("#preview"), new URL(snap.overlay_url).origin);
   wsUrl = snap.overlay_url.replace(/^http/, "ws").replace(/\/overlay$/, "/ws");
   await refreshSources(snap.source).catch(report);
-  startLive();
+  gate.markReady();
 }
 
 /** La liste suit la source réellement capturée (seul le dernier choix est appliqué). */
@@ -297,19 +300,8 @@ $("#open-logs").addEventListener("click", () => {
 });
 
 // Pause quand la fenêtre est cachée ou réduite (la capture, le serveur et OBS continuent).
-let hidden = false;
-let minimized = false;
-function updatePause(): void {
-  if (hidden || minimized) stopLive();
-  else startLive();
-}
-document.addEventListener("visibilitychange", () => {
-  hidden = document.hidden;
-  updatePause();
-});
-void api.onMinimized((m) => {
-  minimized = m;
-  updatePause();
-});
+gate.setHidden(document.hidden);
+document.addEventListener("visibilitychange", () => gate.setHidden(document.hidden));
+void api.onMinimized((m) => gate.setMinimized(m));
 
 init().catch(report);
