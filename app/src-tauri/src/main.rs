@@ -31,7 +31,7 @@ mod app {
     use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
     use crate::commands::{self, AppState};
-    use crate::window::{MINIMIZED_EVENT, MinimizeTracker};
+    use crate::window::{self, MINIMIZED_EVENT, MinimizeTracker};
     use crate::{journal, notice, watchdog};
 
     /// Origines de la WebView de l'app, autorisées sur `/ws` (UI de contrôle).
@@ -107,6 +107,23 @@ mod app {
             startup_error,
             last_notice,
         });
+        // Fenêtre créée ici, après l'état (l'UI le demande dès son chargement), pour choisir
+        // les options de WebView2 au lancement : repli possible sans recompiler.
+        let choice = std::env::var(window::WEBVIEW_VAR).ok();
+        let args = window::browser_args(choice.as_deref());
+        if args == window::STANDARD_BROWSER_ARGS {
+            tracing::warn!(
+                "WebView2 en mode standard ({}) : options mémoire de J5 désactivées",
+                window::WEBVIEW_VAR
+            );
+        }
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .title("PreShowBeat")
+            .inner_size(900.0, 640.0)
+            .min_inner_size(760.0, 560.0)
+            .center()
+            .additional_browser_args(args)
+            .build()?;
         Ok(())
     }
 

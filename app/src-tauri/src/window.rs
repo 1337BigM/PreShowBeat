@@ -46,3 +46,46 @@ mod tests {
         assert_eq!(t.update(true), Some(true));
     }
 }
+
+/// Options de WebView2 de J5 : sans GPU, GPU et réseau dans le processus principal,
+/// JavaScript sans compilation à la volée. Environ 95 Mo au lieu de 340.
+pub const LEAN_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --in-process-gpu --enable-features=NetworkServiceInProcess2 --js-flags=\"--lite-mode --max-semi-space-size=1\"";
+/// Valeurs par défaut de Tauri, sans les options de J5.
+pub const STANDARD_BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+/// `PRESHOWBEAT_WEBVIEW=standard` : repli si les options de J5 posent problème sur une
+/// machine (page blanche, plantage), sans recompiler.
+pub const WEBVIEW_VAR: &str = "PRESHOWBEAT_WEBVIEW";
+
+pub fn browser_args(var: Option<&str>) -> &'static str {
+    match var.map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("standard") => STANDARD_BROWSER_ARGS,
+        _ => LEAN_BROWSER_ARGS,
+    }
+}
+
+#[cfg(test)]
+mod args_tests {
+    use super::*;
+
+    #[test]
+    fn lean_by_default() {
+        assert_eq!(browser_args(None), LEAN_BROWSER_ARGS);
+        assert_eq!(browser_args(Some("autre")), LEAN_BROWSER_ARGS);
+    }
+
+    #[test]
+    fn standard_on_request() {
+        assert_eq!(browser_args(Some("standard")), STANDARD_BROWSER_ARGS);
+        assert_eq!(browser_args(Some(" Standard ")), STANDARD_BROWSER_ARGS);
+    }
+
+    #[test]
+    fn lean_keeps_tauri_defaults_and_drops_gpu() {
+        assert!(LEAN_BROWSER_ARGS.starts_with(STANDARD_BROWSER_ARGS));
+        assert!(LEAN_BROWSER_ARGS.contains("--disable-gpu"));
+        assert!(!STANDARD_BROWSER_ARGS.contains("--disable-gpu"));
+        // Le tas JavaScript n'est pas plafonné : pas de page blanche par saturation.
+        assert!(!LEAN_BROWSER_ARGS.contains("max-old-space-size"));
+    }
+}
