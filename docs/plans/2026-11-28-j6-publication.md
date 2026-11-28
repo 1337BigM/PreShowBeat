@@ -32,7 +32,7 @@
 
 ---
 
-### Tâche 1 : mineurs de la revue J5
+### Task 1: mineurs de la revue J5
 
 **Fichiers :**
 - Modifier : `app/src-tauri/tauri.conf.json` (CSP)
@@ -103,7 +103,7 @@ test("roleFromSearch : ?preview=1 s'annonce comme aperçu", () => {
 
 ---
 
-### Tâche 2 : version 1.0.0, bundle NSIS et build local de l'installeur
+### Task 2: version 1.0.0, bundle NSIS et build local de l'installeur
 
 **Fichiers :**
 - Modifier : `Cargo.toml` (`[workspace.package] version`), `overlay/package.json`, `app/ui/package.json`, `package.json` (racine), `package-lock.json`, `Cargo.lock`
@@ -149,7 +149,7 @@ Identifiant `io.github.preshowbeat` inchangé. `icon` inchangé.
 
 ---
 
-### Tâche 3 : outil de préparation de release (`tools/release/`)
+### Task 3: outil de préparation de release (`tools/release/`)
 
 **Fichiers :**
 - Créer : `tools/release/release.ts` (fonctions pures)
@@ -218,7 +218,7 @@ Script racine : `"test:release": "node --test \"tools/release/*.test.ts\""`.
 
 ---
 
-### Tâche 4 : `release.yml` et `CHANGELOG.md`
+### Task 4: `release.yml` et `CHANGELOG.md`
 
 **Fichiers :**
 - Modifier : `.github/workflows/ci.yml` (ajout de `workflow_call:`)
@@ -259,7 +259,7 @@ Script racine : `"test:release": "node --test \"tools/release/*.test.ts\""`.
 
 ---
 
-### Tâche 5 : captures d'écran
+### Task 5: captures d'écran
 
 **Fichiers :**
 - Créer : `docs/images/overlay-cercle.png`, `docs/images/overlay-bas.png`, `docs/images/app.png`
@@ -278,7 +278,7 @@ Script racine : `"test:release": "node --test \"tools/release/*.test.ts\""`.
 
 ---
 
-### Tâche 6 : essai `v1.0.0-rc.1`
+### Task 6: essai `v1.0.0-rc.1`
 
 - [ ] **Étape 1 : accord** — demander à l'auteur l'accord pour pousser la branche `j6` et le tag `v1.0.0-rc.1`. Avant : `git grep -c -i "$env:USERNAME"` sur la branche → aucun résultat (n'afficher que le compte).
 
@@ -302,7 +302,7 @@ Script racine : `"test:release": "node --test \"tools/release/*.test.ts\""`.
 
 ---
 
-### Tâche 7 : `v1.0.0`, contrôle avant publication et clôture
+### Task 7: `v1.0.0`, contrôle avant publication et clôture
 
 **Fichiers :**
 - Créer : `docs/notes/2026-11-28-j6-verification.md` (date du jour réelle)
