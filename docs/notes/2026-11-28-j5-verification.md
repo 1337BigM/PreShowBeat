@@ -48,3 +48,13 @@ Remarques sur le départ :
 - Garde-fou ajouté quelle que soit la cause : si l'arrêt dépasse 2,5 s, une ligne est écrite dans le journal et le processus se termine. Les réglages sont écrits au début de l'arrêt, avant ce délai.
 - Faux « 12 processus résiduels » sur une fermeture : Windows avait réutilisé un numéro de processus, et des processus étrangers à l'app avaient été pris pour des enfants. `tools/measure.ps1` exige désormais qu'un enfant soit né après son parent.
 - Fermeture en plein décompte : à vérifier par l'auteur pendant la démonstration.
+
+## Mesure avec musique (point de revue)
+
+| Variante | Privée | Gestionnaire | CPU ouverte | CPU réduite | App Rust |
+|---|---|---|---|---|---|
+| Aperçu à 30 i/s | 93–98 Mo | 62–66 Mo | 13,2–14,5 % | 2,6 % | 1,8–2,3 % |
+| Essai : aperçu à 20 i/s | 96 Mo | 65 Mo | 9,2 % | — | 1,2 % |
+
+- **Cible CPU fenêtre ouverte (≤ 10 %) manquée à 30 i/s.** Le coût vient du dessin de l'aperçu : processus de rendu 7 à 9 % (JavaScript et dessin sans GPU), processus principal 3 à 4 % (composition).
+- **Décision de l'auteur : aperçu à 25 i/s**, sans nouvel essai (attendu entre 9,2 et 13–14,5 %). Cadence moyenne pour que 25 soit tenu sur un écran à 60 Hz (un simple saut d'images y donnerait 20).

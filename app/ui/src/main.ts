@@ -23,7 +23,7 @@ import {
 } from "./labels.ts";
 import { applyMessage, initialLive, tick } from "./live.ts";
 import { DomWriter, quantize } from "./dom.ts";
-import { PREVIEW_FPS, Preview, frameDue } from "./preview.ts";
+import { PREVIEW_FPS, Preview, nextFrame } from "./preview.ts";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const sourceSel = $<HTMLSelectElement>("#source");
@@ -139,14 +139,15 @@ function startLive(): void {
       "preview",
     );
   }
-  // Une seule boucle, à 30 images par seconde, pour les indicateurs et l'aperçu.
+  // Une seule boucle, à `PREVIEW_FPS` images par seconde, pour les indicateurs et l'aperçu.
   let last = performance.now();
-  let lastFrame = -Infinity;
+  let next = 0;
   preview?.resume(last);
   const loop = (now: number) => {
     raf = requestAnimationFrame(loop);
-    if (!frameDue(lastFrame, now, PREVIEW_FPS)) return;
-    lastFrame = now;
+    const f = nextFrame(next, now, PREVIEW_FPS);
+    next = f.next;
+    if (!f.due) return;
     tick(live, Math.min(now - last, 100));
     last = now;
     render();

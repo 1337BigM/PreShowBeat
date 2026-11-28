@@ -6,7 +6,8 @@ import type { ServerMsg } from "../../../overlay/src/protocol.ts";
 import { W, resetCache } from "../../../overlay/src/render.ts";
 import { Scene } from "../../../overlay/src/scene.ts";
 
-export const PREVIEW_FPS = 30;
+/** Cadence de l'aperçu (choix de l'auteur : compromis entre fluidité et CPU sans GPU). */
+export const PREVIEW_FPS = 25;
 
 /** Taille du tampon de dessin : taille affichée × échelle de l'écran, jamais nulle. */
 export function canvasSize(
@@ -19,9 +20,16 @@ export function canvasSize(
   return { width, height, scale: width / W };
 }
 
-/** Vrai quand une image est due (tolérance d'une ms pour les écrans à 60 Hz). */
-export function frameDue(lastMs: number, nowMs: number, fps: number): boolean {
-  return nowMs - lastMs >= 1000 / fps - 1;
+/**
+ * Cadence moyenne : une image est due quand l'échéance `nextMs` est atteinte (à une ms
+ * près) ; l'échéance suivante avance d'un intervalle fixe. Sur un écran à 60 Hz, 25 i/s
+ * alterne des écarts de 2 et 3 images d'écran. Après une pause, pas de rafale de rattrapage.
+ */
+export function nextFrame(nextMs: number, nowMs: number, fps: number): { due: boolean; next: number } {
+  if (nowMs + 1 < nextMs) return { due: false, next: nextMs };
+  const interval = 1000 / fps;
+  const next = nextMs + interval;
+  return { due: true, next: next > nowMs ? next : nowMs + interval };
 }
 
 export class Preview {
@@ -30,7 +38,6 @@ export class Preview {
   private readonly ctx: CanvasRenderingContext2D;
   private scale = 1;
   private dpr = 0;
-  private lastDraw = -Infinity;
   private lastStep = 0;
 
   constructor(canvas: HTMLCanvasElement, serverBase: string) {
@@ -49,11 +56,9 @@ export class Preview {
     this.scene.setConnected(on);
   }
 
-  /** À appeler à chaque `requestAnimationFrame` : ne dessine que 30 fois par seconde. */
+  /** Dessine une image ; la cadence (`PREVIEW_FPS`) est tenue par la boucle de l'UI. */
   frame(nowMs: number): void {
-    if (!frameDue(this.lastDraw, nowMs, PREVIEW_FPS)) return;
     if (devicePixelRatio !== this.dpr) this.resize();
-    this.lastDraw = nowMs;
     this.scene.step(Math.min(nowMs - this.lastStep, 100));
     this.lastStep = nowMs;
     this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
@@ -63,7 +68,6 @@ export class Preview {
   /** Après une pause : pas de saut d'animation à la reprise. */
   resume(nowMs: number): void {
     this.lastStep = nowMs;
-    this.lastDraw = -Infinity;
   }
 
   /** Relit la taille du cadre ; redimensionne le tampon s'il change. */
@@ -77,6 +81,5 @@ export class Preview {
     this.canvas.height = s.height;
     // Les dégradés en cache dépendent du contexte : recalculés à la prochaine image.
     resetCache();
-    this.lastDraw = -Infinity;
   }
 }

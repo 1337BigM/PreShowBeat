@@ -79,7 +79,7 @@ Plancher constaté avec WebView2 : environ 97 Mo privés sans aperçu (processus
 - L'iframe disparaît. Un `<canvas>` prend sa place dans le cadre 16:9 actuel, avec le fond damier de l'aperçu (CSS).
 - L'UI réutilise les modules de l'overlay (`render.ts`, `state.ts`, `layout.ts`, `particles.ts`, `logo.ts`), comme elle réutilise déjà `connection.ts` et `protocol.ts`. **Un seul code de rendu** pour OBS et l'aperçu.
 - Le canevas a la taille d'affichage réelle du cadre, multipliée par `devicePixelRatio` (environ 430×242 px à 100 %, au lieu de 960×540). Le dessin reste en coordonnées 1920×1080, avec une mise à l'échelle. Les caches de dégradés sont invalidés au changement de taille (`resetCache`, aujourd'hui inutilisé).
-- **30 images par seconde** pour l'aperçu seulement. L'overlay d'OBS n'est pas touché : il dessine à la cadence de la Source Navigateur (celle de la vidéo d'OBS, 60 images par seconde si OBS est réglé ainsi), et le serveur envoie toujours 60 trames par seconde. Les animations utilisent le temps écoulé : la vitesse ne change pas.
+- **25 images par seconde** pour l'aperçu seulement (30 au départ ; 25 choisi par l'auteur le 2026-11-28 après mesure avec musique : 13 à 14,5 % de CPU à 30, 9,2 % à 20). Cadence moyenne : sur un écran à 60 Hz, des écarts alternés de 2 et 3 images d'écran. L'overlay d'OBS n'est pas touché : il dessine à la cadence de la Source Navigateur (celle de la vidéo d'OBS, 60 images par seconde si OBS est réglé ainsi), et le serveur envoie toujours 60 trames par seconde. Les animations utilisent le temps écoulé : la vitesse ne change pas.
 - La connexion WebSocket de l'UI (rôle `preview`) nourrit à la fois les indicateurs de l'UI et l'état de l'aperçu. Une seule connexion.
 - **Image centrale** : l'UI est servie depuis `tauri://`. `LogoImage` reçoit l'adresse du serveur, et `/user/logo` envoie `Access-Control-Allow-Origin` pour les seules origines de la WebView de l'app, déjà configurées pour `/ws`. La CSP de l'UI autorise `img-src`/`connect-src` vers `http://127.0.0.1:*`, et `frame-src` est retiré.
 - La route `/overlay?preview=1` reste servie (OBS et compatibilité), sans changement.
@@ -99,7 +99,7 @@ Repli : si une option rend l'app instable (démarrage, plantage d'un processus d
 
 - Chaque élément affiché (texte, largeur, classe, attribut) n'est écrit dans la page **que si sa valeur change**. Un petit utilitaire, testé, garde la dernière valeur écrite.
 - Les jauges (niveau, basses, beat, drop) sont arrondies à une précision visible : une variation invisible n'écrit rien.
-- Une seule boucle d'animation, à 30 images par seconde, sert l'aperçu et les indicateurs. L'aperçu étant toujours animé (y compris en mode repos), elle ne s'arrête qu'avec la pause du § 5.4.
+- Une seule boucle d'animation, à 25 images par seconde, sert l'aperçu et les indicateurs. L'aperçu étant toujours animé (y compris en mode repos), elle ne s'arrête qu'avec la pause du § 5.4.
 
 ### 5.4 Pause fenêtre réduite (`app/src-tauri`, `app/ui`)
 
