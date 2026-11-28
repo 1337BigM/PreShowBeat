@@ -1,4 +1,4 @@
-# État du projet et suite — J5 codé, revue de fin de branche à faire
+# État du projet et suite — J5 codé et revu, fusion à décider
 
 Date : 2026-11-28 · Document de reprise : à lire en premier.
 
@@ -23,7 +23,7 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
 ## Branches et dépôt
 
 - `main` : J0 à J4. Poussée sur le dépôt privé `origin` (GitHub). La branche `j4` y est fusionnée et supprimée.
-- `j5` : plan 5 complet (tâches 1 à 11), créée depuis `main`. Non poussée. Démonstration de l'auteur faite. Restent la revue de fin de branche, puis la fusion dans `main` sur accord.
+- `j5` : plan 5 complet (tâches 1 à 11), créée depuis `main`. Non poussée. Démonstration de l'auteur faite, revue de fin de branche faite et corrigée. Reste la fusion dans `main` sur accord.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -39,11 +39,12 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
 - Aperçu dessiné dans la page de l'UI (plus d'iframe), avec la même scène que l'overlay d'OBS (`overlay/src/scene.ts`), à la taille du cadre et à 25 i/s (choix de l'auteur).
 - UI : seules les valeurs qui changent sont écrites dans la page ; pause réelle fenêtre réduite (signalée par l'app) : 1,8 à 2,6 % de CPU.
 - Journal `preshowbeat.log` (rotation, 3 fichiers de 2 Mo au plus, sans chemin ni titre), lien « Journaux » dans l'UI.
-- Arrêt chronométré dans le journal et borné à 2,5 s ; fermeture mesurée de 0,0 à 0,3 s.
+- Arrêt chronométré dans le journal et borné à 2,5 s (garde-fou armé dès la demande de fermeture, réglages écrits en premier) ; fermeture mesurée de 0,0 à 0,3 s.
+- Repli WebView2 sans recompiler : `PRESHOWBEAT_WEBVIEW=standard` (valeurs par défaut de Tauri).
 - `/user/logo` lisible par l'UI (CORS limité aux origines de l'app), lu hors du fil asynchrone.
 - Mineurs : révision d'image monotone (`logo_seq`), écritures `sync_all`, libellé de source sans ré-énumération, `psb-replay --beats` sans débordement.
 - Outil `tools/measure.ps1` : mémoire et CPU par processus, fermeture, processus résiduels.
-- Tests : 229 tests Rust, 34 de l'overlay et 30 de l'UI.
+- Tests : voir la note de vérification J5 (après la revue).
 
 ## Fait dans le plan 4 (J4)
 
@@ -101,9 +102,10 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Suite
 
-1. Fin de J5 : revue de fin de branche, corrections, puis fusion de `j5` dans `main` sur accord. Push uniquement sur accord.
+1. Fin de J5 : fusion de `j5` dans `main` sur accord. Push uniquement sur accord. Mineurs de la revue J5 reportés : voir la note de vérification J5.
 2. J6 (publication). Le README et la licence restent à l'auteur : lui proposer le texte. À y faire figurer (demande de l'auteur, 2026-11-28) :
-   - seul l'aperçu de l'app tourne à 25 images par seconde ; l'overlay dans OBS (ou un autre logiciel de stream) peut tourner à 60 images par seconde, selon la cadence de la source navigateur.
+   - seul l'aperçu de l'app tourne à 25 images par seconde ; l'overlay dans OBS (ou un autre logiciel de stream) peut tourner à 60 images par seconde, selon la cadence de la source navigateur ;
+   - en cas de page blanche ou de plantage de l'interface sur une machine : lancer avec `PRESHOWBEAT_WEBVIEW=standard` (plus de mémoire, comportement par défaut de WebView2).
 
 ### Après la V1 (idée de l'auteur, 2026-11-27)
 

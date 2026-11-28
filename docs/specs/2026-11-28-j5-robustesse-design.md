@@ -90,10 +90,10 @@ Dans `app.windows[0].additionalBrowserArgs` :
 - `--disable-gpu` ;
 - `--in-process-gpu` ;
 - `--enable-features=NetworkServiceInProcess2` ;
-- `--js-flags="--lite-mode --max-semi-space-size=1 --max-old-space-size=16"` (valeurs à confirmer par la mesure : le tas ne doit jamais saturer) ;
+- `--js-flags="--lite-mode --max-semi-space-size=1"` (le plafond du tas, `--max-old-space-size=16`, a été retiré après la revue : jamais validé par la mesure, et une saturation donnerait une page blanche) ;
 - **les valeurs par défaut de Tauri, que ce champ remplace** : `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`.
 
-Repli : si une option rend l'app instable (démarrage, plantage d'un processus de WebView2, page blanche), elle est retirée et son coût est noté. `--in-process-gpu` et `NetworkServiceInProcess2` sont les plus exposées (environ 14 Mo à elles deux).
+Repli : si une option rend l'app instable (démarrage, plantage d'un processus de WebView2, page blanche), elle est retirée et son coût est noté. `--in-process-gpu` et `NetworkServiceInProcess2` sont les plus exposées (environ 14 Mo à elles deux). **Repli sans recompiler** (ajouté après la revue) : la fenêtre est créée par le code, et `PRESHOWBEAT_WEBVIEW=standard` la lance avec les seules valeurs par défaut de Tauri.
 
 ### 5.3 UI sans travail inutile (`app/ui`)
 
