@@ -41,6 +41,9 @@ export const updateSettings = (patch: SettingsPatch) => tauri().core.invoke<Sett
 export const quit = () => tauri().core.invoke<void>("quit");
 export const onNotice = (cb: (text: string) => void) =>
   tauri().event.listen<string>("psb://notice", (e) => cb(e.payload));
+/** Fenêtre réduite (`true`) ou rouverte (`false`) : envoyé par l'app, WebView2 ne le dit pas à la page. */
+export const onMinimized = (cb: (minimized: boolean) => void) =>
+  tauri().event.listen<boolean>("psb://minimized", (e) => cb(e.payload));
 /** PNG déjà réduit, envoyé en corps binaire. */
 export const setLogo = (png: Uint8Array) => tauri().core.invoke<Settings>("set_logo", png);
 export const clearLogo = () => tauri().core.invoke<Settings>("clear_logo");

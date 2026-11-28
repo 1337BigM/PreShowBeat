@@ -15,6 +15,7 @@ Toutes faites avec `tools/measure.ps1`, sur l'exécutable release, sans musique 
 | Options WebView2 (tâche 2, aperçu encore en iframe) | 132 Mo | 93 Mo | 27,2 % | — | 1,7 % | 0,3 s, 0 résiduel |
 | Aperçu dessiné dans l'UI (tâche 5) | 98 Mo | 68 Mo | 23,0 % | 24,6 % | 1,9–2,8 % | 0,1 s, 0 résiduel |
 | UI sans écritures inutiles, boucle à 30 i/s (tâche 6) | 93 Mo | 64 Mo | 7,8 % | — | 1,1 % | 0,1 s, 0 résiduel |
+| Pause fenêtre réduite (tâche 7) | 89–96 Mo | 60–64 Mo | 7,3–13,2 % | 1,8 % | 0,8–2,1 % | 0,2 s, 0 résiduel |
 
 Remarques sur le départ :
 - Le CPU fenêtre ouverte varie beaucoup d'une mesure à l'autre (19,5 % ici, 43 à 63 % lors des essais) ; fenêtre réduite, il **monte** (rien ne se met en pause).
@@ -26,3 +27,9 @@ Remarques sur le départ :
 - 6 processus au lieu de 8 : plus de processus GPU ni réseau séparés.
 - 5 lancements de suite : app vivante, UI et aperçu chargés (2 processus de rendu), overlay servi. Capture de la fenêtre : UI complète, aperçu animé.
 - Repli : si une option pose problème sur une autre machine, la retirer de cette chaîne. `--in-process-gpu` et `NetworkServiceInProcess2` coûtent environ 14 Mo à elles deux.
+
+## Point de revue après la tâche 7
+
+- Mémoire privée : 89 à 96 Mo (cible ≤ 110 Mo) ; Gestionnaire des tâches : 60 à 64 Mo (objectif < 80 Mo).
+- CPU fenêtre réduite : 1,8 % (cible ≤ 3 %). La réduction est bien signalée par l'app (`WindowEvent::Resized`) : pas besoin de sonder l'état.
+- CPU fenêtre ouverte, **sans musique** : 7,3 à 13,2 % sur quatre mesures (cible ≤ 10 % avec musique). La mesure avec musique demande l'auteur (lecteur en marche) : faite à la démonstration de la tâche 9.

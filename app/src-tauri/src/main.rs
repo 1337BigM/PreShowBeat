@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod notice;
+mod window;
 
 #[cfg(windows)]
 mod commands;
@@ -25,10 +26,11 @@ mod app {
         Controller, ControllerWorker, FileLogo, FileStore, Notice, Saver, WindowsPlatform, load,
     };
     use psb_server::ServerConfig;
-    use tauri::{Emitter, Manager, RunEvent};
+    use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
     use crate::commands::{self, AppState};
     use crate::notice;
+    use crate::window::{MINIMIZED_EVENT, MinimizeTracker};
 
     /// Origines de la WebView de l'app, autorisées sur `/ws` (UI de contrôle).
     const WEBVIEW_ORIGINS: &[&str] = &[
@@ -109,6 +111,19 @@ mod app {
                 }
             }))
             .setup(setup)
+            .on_window_event({
+                // Fenêtre réduite : l'UI met son animation en pause (la page n'en est pas
+                // prévenue par WebView2). La réduction arrive comme un redimensionnement.
+                let tracker = Mutex::new(MinimizeTracker::default());
+                move |window, event| {
+                    if let WindowEvent::Resized(_) = event
+                        && let Ok(minimized) = window.is_minimized()
+                        && let Some(m) = tracker.lock().ok().and_then(|mut t| t.update(minimized))
+                    {
+                        let _ = window.emit(MINIMIZED_EVENT, m);
+                    }
+                }
+            })
             .invoke_handler(tauri::generate_handler![
                 commands::get_state,
                 commands::list_sources,

@@ -291,9 +291,20 @@ $("#quit").addEventListener("click", () => {
   api.quit().catch(report);
 });
 
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopLive();
+// Pause quand la fenêtre est cachée ou réduite (la capture, le serveur et OBS continuent).
+let hidden = false;
+let minimized = false;
+function updatePause(): void {
+  if (hidden || minimized) stopLive();
   else startLive();
+}
+document.addEventListener("visibilitychange", () => {
+  hidden = document.hidden;
+  updatePause();
+});
+void api.onMinimized((m) => {
+  minimized = m;
+  updatePause();
 });
 
 init().catch(report);
