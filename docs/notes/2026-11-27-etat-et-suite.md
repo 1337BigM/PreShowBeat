@@ -1,4 +1,4 @@
-# État du projet et suite — J5 codé et revu, fusion à décider
+# État du projet et suite — J5 terminé, suite : J6
 
 Date : 2026-11-28 · Document de reprise : à lire en premier.
 
@@ -11,7 +11,7 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
 - Conception J4 : `docs/specs/2026-11-27-j4-theme-pulse-design.md`
 - Plan 4 (J4, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j4-theme-pulse.md`
 - Conception J5 : `docs/specs/2026-11-28-j5-robustesse-design.md`
-- Plan 5 (J5, codé sur la branche `j5`) : `docs/plans/2026-11-28-j5-robustesse.md`
+- Plan 5 (J5, terminé, fusionné dans `main`) : `docs/plans/2026-11-28-j5-robustesse.md`
 - Notes :
   - `docs/notes/2026-11-27-j0-capture.md` ;
   - `docs/notes/2026-11-27-j2-verification.md` ;
@@ -22,8 +22,7 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
 
 ## Branches et dépôt
 
-- `main` : J0 à J4. Poussée sur le dépôt privé `origin` (GitHub). La branche `j4` y est fusionnée et supprimée.
-- `j5` : plan 5 complet (tâches 1 à 11), créée depuis `main`. Non poussée. Démonstration de l'auteur faite, revue de fin de branche faite et corrigée. Reste la fusion dans `main` sur accord.
+- `main` : J0 à J5. Poussée sur le dépôt privé `origin` (GitHub). Les branches `j4` et `j5` y sont fusionnées et supprimées.
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -102,8 +101,7 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Suite
 
-1. Fin de J5 : fusion de `j5` dans `main` sur accord. Push uniquement sur accord. Mineurs de la revue J5 reportés : voir la note de vérification J5.
-2. J6 (publication). Le README et la licence restent à l'auteur : lui proposer le texte. À y faire figurer (demande de l'auteur, 2026-11-28) :
+1. J6 (publication) : conception et plan 6 à rédiger et faire valider avant tout code. Mineurs reportés de la revue J5 : voir la note de vérification J5. Le README et la licence restent à l'auteur : lui proposer le texte. À y faire figurer (demande de l'auteur, 2026-11-28) :
    - seul l'aperçu de l'app tourne à 25 images par seconde ; l'overlay dans OBS (ou un autre logiciel de stream) peut tourner à 60 images par seconde, selon la cadence de la source navigateur ;
    - en cas de page blanche ou de plantage de l'interface sur une machine : lancer avec `PRESHOWBEAT_WEBVIEW=standard` (plus de mémoire, comportement par défaut de WebView2).
 
