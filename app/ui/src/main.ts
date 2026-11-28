@@ -22,7 +22,8 @@ import {
   type SliderKey,
 } from "./labels.ts";
 import { applyMessage, initialLive, tick } from "./live.ts";
-import { Preview } from "./preview.ts";
+import { DomWriter, quantize } from "./dom.ts";
+import { PREVIEW_FPS, Preview, frameDue } from "./preview.ts";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const sourceSel = $<HTMLSelectElement>("#source");
@@ -83,20 +84,36 @@ async function refreshSources(selected: string | null): Promise<void> {
   sourceSel.value = selected ?? "";
 }
 
+// Éléments mis à jour à chaque image, cherchés une seule fois.
+const view = {
+  pill: $("#capture"),
+  level: $("#level"),
+  bass: $("#light-bass"),
+  beat: $("#light-beat"),
+  drop: $("#light-drop"),
+  state: $("#state"),
+  obs: $("#obs"),
+  countdown: $("#countdown-status"),
+};
+const dom = new DomWriter();
+/** Jauges arrondies au 1/50 : une variation invisible n'écrit rien. */
+const GAUGE_STEPS = 50;
+const lightOpacity = (v: number) => String(quantize(0.15 + 0.85 * v, GAUGE_STEPS));
+
+/** Écrit l'état courant dans la page ; seules les valeurs changées touchent le DOM. */
 function render(): void {
   const cap = captureLabel(live.status, startupError);
-  const pill = $("#capture");
-  pill.textContent = cap.text;
-  pill.className = `pill ${cap.tone}`;
-  $("#level").style.width = `${Math.round(live.level * 100)}%`;
-  $("#light-bass").style.opacity = String(0.15 + 0.85 * live.bass);
-  $("#light-beat").style.opacity = String(0.15 + 0.85 * live.beat);
-  $("#light-drop").style.opacity = String(0.15 + 0.85 * live.drop);
-  $("#state").textContent = live.state ? stateLabel(live.state) : "—";
-  $("#obs").textContent = obsLabel(live.status?.clients ?? 0);
+  dom.text(view.pill, cap.text);
+  dom.cls(view.pill, `pill ${cap.tone}`);
+  dom.style(view.level, "width", `${Math.round(quantize(live.level, GAUGE_STEPS) * 100)}%`);
+  dom.style(view.bass, "opacity", lightOpacity(live.bass));
+  dom.style(view.beat, "opacity", lightOpacity(live.beat));
+  dom.style(view.drop, "opacity", lightOpacity(live.drop));
+  dom.text(view.state, live.state ? stateLabel(live.state) : "—");
+  dom.text(view.obs, obsLabel(live.status?.clients ?? 0));
   const active = live.status && live.status.capture !== "stopped";
-  toggleBtn.textContent = active ? "Arrêter la capture" : "Lancer la capture";
-  $("#countdown-status").textContent = countdownStatus(live.countdown, performance.now());
+  dom.text(toggleBtn, active ? "Arrêter la capture" : "Lancer la capture");
+  dom.text(view.countdown, countdownStatus(live.countdown, performance.now()));
 }
 
 function startLive(): void {
@@ -122,14 +139,18 @@ function startLive(): void {
       "preview",
     );
   }
+  // Une seule boucle, à 30 images par seconde, pour les indicateurs et l'aperçu.
   let last = performance.now();
+  let lastFrame = -Infinity;
   preview?.resume(last);
   const loop = (now: number) => {
+    raf = requestAnimationFrame(loop);
+    if (!frameDue(lastFrame, now, PREVIEW_FPS)) return;
+    lastFrame = now;
     tick(live, Math.min(now - last, 100));
     last = now;
     render();
     preview?.frame(now);
-    raf = requestAnimationFrame(loop);
   };
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(loop);
