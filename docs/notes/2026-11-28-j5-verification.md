@@ -13,6 +13,7 @@ Toutes faites avec `tools/measure.ps1`, sur l'exécutable release, sans musique 
 |---|---|---|---|---|---|---|
 | Départ (J4) | 340 Mo | 181 Mo | 19,5 % | 46,9 % | 2,5–3,0 % | 0,3 s, 0 résiduel |
 | Options WebView2 (tâche 2, aperçu encore en iframe) | 132 Mo | 93 Mo | 27,2 % | — | 1,7 % | 0,3 s, 0 résiduel |
+| Aperçu dessiné dans l'UI (tâche 5) | 98 Mo | 68 Mo | 23,0 % | 24,6 % | 1,9–2,8 % | 0,1 s, 0 résiduel |
 
 Remarques sur le départ :
 - Le CPU fenêtre ouverte varie beaucoup d'une mesure à l'autre (19,5 % ici, 43 à 63 % lors des essais) ; fenêtre réduite, il **monte** (rien ne se met en pause).

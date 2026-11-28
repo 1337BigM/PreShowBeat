@@ -22,6 +22,7 @@ import {
   type SliderKey,
 } from "./labels.ts";
 import { applyMessage, initialLive, tick } from "./live.ts";
+import { Preview } from "./preview.ts";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const sourceSel = $<HTMLSelectElement>("#source");
@@ -41,6 +42,7 @@ let startupError: string | null = null;
 let wsUrl: string | null = null;
 let stopWs: (() => void) | null = null;
 let raf = 0;
+let preview: Preview | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 function notify(text: string): void {
@@ -103,20 +105,30 @@ function startLive(): void {
       wsUrl,
       {
         onMessage: (msg) => {
-          applyMessage(live, msg, performance.now());
+          const now = performance.now();
+          applyMessage(live, msg, now);
+          preview?.onMessage(msg, now);
           if (msg.type === "settings" || msg.type === "hello") showSettings(msg.settings);
         },
-        onOpen: () => (live.connected = true),
-        onClose: () => (live.connected = false),
+        onOpen: () => {
+          live.connected = true;
+          preview?.setConnected(true);
+        },
+        onClose: () => {
+          live.connected = false;
+          preview?.setConnected(false);
+        },
       },
       "preview",
     );
   }
   let last = performance.now();
+  preview?.resume(last);
   const loop = (now: number) => {
     tick(live, Math.min(now - last, 100));
     last = now;
     render();
+    preview?.frame(now);
     raf = requestAnimationFrame(loop);
   };
   cancelAnimationFrame(raf);
@@ -128,6 +140,7 @@ function stopLive(): void {
   stopWs?.();
   stopWs = null;
   live.connected = false;
+  preview?.setConnected(false);
   cancelAnimationFrame(raf);
 }
 
@@ -144,7 +157,7 @@ async function init(): Promise<void> {
   showSettings(snap.settings);
   $("#win10").hidden = snap.app_capture_supported;
   $("#url").textContent = snap.overlay_url;
-  $<HTMLIFrameElement>("#preview").src = `${snap.overlay_url}?preview=1`;
+  preview = new Preview($<HTMLCanvasElement>("#preview"), new URL(snap.overlay_url).origin);
   wsUrl = snap.overlay_url.replace(/^http/, "ws").replace(/\/overlay$/, "/ws");
   await refreshSources(snap.source).catch(report);
   startLive();

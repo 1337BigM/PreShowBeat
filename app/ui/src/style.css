@@ -54,8 +54,16 @@ code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; 
 .banner { margin: 8px 0 0; padding: 6px 10px; border-radius: 6px; background: #3a2a08; color: var(--warn); }
 .muted { color: var(--muted); margin: 6px 0 0; }
 
-.frame { aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; }
-iframe { width: 100%; height: 100%; border: 0; display: block; }
+.frame {
+  aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  /* Damier : la transparence de l'overlay reste visible dans l'aperçu. */
+  background-color: #1b1b1f;
+  background-image: linear-gradient(45deg, #26262c 25%, transparent 25%, transparent 75%, #26262c 75%),
+    linear-gradient(45deg, #26262c 25%, transparent 25%, transparent 75%, #26262c 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 8px 8px;
+}
+#preview { width: 100%; height: 100%; display: block; }
 
 .lights { display: flex; gap: 14px; align-items: center; margin-top: 8px; color: var(--muted); }
 .lights i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 50%; background: var(--accent); opacity: 0.15; }
