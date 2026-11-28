@@ -796,6 +796,25 @@ fn old_file_without_logo_seq_continues_from_rev() {
 }
 
 #[test]
+fn old_file_with_lost_logo_continues_from_rev() {
+    // Fichier de J4 : `logo_seq` absent, révision 4, image disparue du disque.
+    let persisted: Persisted = serde_json::from_str(
+        r#"{"version":1,"settings":{"visual":{"logo_rev":4}},"last_source":null}"#,
+    )
+    .unwrap();
+    let (_rig, mut c) = rig_with_logo(
+        vec![system()],
+        true,
+        Box::new(|| Ok(verse(20.0))),
+        persisted,
+        LoadOutcome::Loaded,
+        Duration::from_millis(50),
+        MemoryLogoStore::default(),
+    );
+    assert_eq!(c.set_logo(&png(64)).unwrap().visual.logo_rev, 5);
+}
+
+#[test]
 fn label_for_uses_known_sources() {
     let (rig, mut c) = idle_rig();
     c.list_sources().unwrap();

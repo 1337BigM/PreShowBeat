@@ -88,6 +88,9 @@ impl Controller {
         saver: Saver,
         on_notice: NoticeSink,
     ) -> Self {
+        // Fichier de J4 sans `logo_seq` : la suite des révisions part de la révision lue,
+        // même si l'image a disparu (la révision est remise à 0 juste après).
+        persisted.logo_seq = persisted.logo_seq.max(persisted.settings.visual.logo_rev);
         // Image supprimée du disque pendant que l'app était fermée.
         let logo_lost = persisted.settings.visual.logo_rev > 0 && !logo.exists();
         if logo_lost {
