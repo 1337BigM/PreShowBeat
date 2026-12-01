@@ -1,6 +1,6 @@
-# État du projet et suite — J5 terminé, suite : J6
+# État du projet et suite — J6 terminé (V1), suite : publication par l'auteur, puis après la V1
 
-Date : 2026-11-28 · Document de reprise : à lire en premier.
+Date : 2026-12-02 · Document de reprise : à lire en premier.
 
 ## Documents de référence
 
@@ -12,17 +12,22 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
 - Plan 4 (J4, terminé, fusionné dans `main`) : `docs/plans/2026-11-27-j4-theme-pulse.md`
 - Conception J5 : `docs/specs/2026-11-28-j5-robustesse-design.md`
 - Plan 5 (J5, terminé, fusionné dans `main`) : `docs/plans/2026-11-28-j5-robustesse.md`
+- Conception J6 : `docs/specs/2026-11-28-j6-publication-design.md`
+- Plan 6 (J6, terminé, fusionné dans `main`) : `docs/plans/2026-11-28-j6-publication.md`
 - Notes :
   - `docs/notes/2026-11-27-j0-capture.md` ;
   - `docs/notes/2026-11-27-j2-verification.md` ;
   - `docs/notes/2026-11-27-j2b-calage.md` ;
   - `docs/notes/2026-11-27-j3-verification.md` ;
   - `docs/notes/2026-11-27-j4-verification.md` (retour de démonstration inclus) ;
-  - `docs/notes/2026-11-28-j5-verification.md` (mesures mémoire et CPU, liste de contrôle).
+  - `docs/notes/2026-11-28-j5-verification.md` (mesures mémoire et CPU, liste de contrôle) ;
+  - `docs/notes/2026-12-02-j6-verification.md` (installeur, release, essai de la `rc`, revue finale).
 
 ## Branches et dépôt
 
-- `main` : J0 à J5. Poussée sur le dépôt privé `origin` (GitHub). Les branches `j4` et `j5` y sont fusionnées et supprimées.
+- `main` : J0 à J6. Poussée sur le dépôt privé `origin` (GitHub). Les branches `j4`, `j5` et `j6` y sont fusionnées et supprimées.
+- Tag `v1.0.0` : release en brouillon créée par la CI (installeur + `.sha256`). Les brouillons et tags `rc` sont supprimés.
+- `Captures test J6/` : captures locales de l'auteur, ignorées par git (une montre un chemin personnel).
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
   - messages de commit courts en français, sans ligne d'attribution ;
@@ -30,6 +35,15 @@ Date : 2026-11-28 · Document de reprise : à lire en premier.
   - aucun `git push` sans accord ;
   - aucun chemin du profil Windows dans les fichiers, logs ou sorties ;
   - toute nouvelle dépendance est justifiée et validée par l'auteur.
+
+## Fait dans le plan 6 (J6)
+
+- Version `1.0.0` (source unique : `Cargo.toml` du workspace). Installeur NSIS par utilisateur, en français, sans droits admin, programme d'installation de WebView2 inclus (environ 4,5 Mo). `npm run release:build` en local.
+- Release : un tag `v*` crée par la CI une release **en brouillon** (installeur, somme SHA-256, notes tirées du `CHANGELOG.md`) ; `-rc.N` = pré-version. Jobs `guard` (arrêt si une release existe), `checks` (`ci.yml`), `build` (lecture seule), `publish` (seul job en écriture, sans code du dépôt ni action tierce).
+- Outil `tools/release/` (testé : `npm run test:release`), `CHANGELOG.md`, captures dans `docs/images/`.
+- Mineurs J5 corrigés : `logo_seq` normalisé au chargement, `?preview=1` compté comme aperçu, `blob:` retiré de la CSP.
+- Essai de l'auteur sur la `rc.1` : tout est OK (sommes, SmartScreen, français, sans admin, réglages repris, OBS, réinstallation, désinstallation).
+- Revue finale : jeton en écriture isolé et arrêt sur release existante, corrigés. Mineurs reportés : voir la note J6.
 
 ## Fait dans le plan 5 (J5)
 
@@ -92,7 +106,8 @@ Points ouverts de J2 **clos** par le plan 3 :
 - Breakdown qui persiste après un retour des basses non confirmé : une hausse d'énergie ultérieure peut donner un faux drop (défaut antérieur au calage).
 - Drops au ras du seuil (Starly 0:42, Take Me 1:09) : l'onde de choc part environ 0,4 s après le coup qui confirme le drop. Pas de réglage sûr trouvé (note J4).
 - Beats : calés en J4. Reste un silence de 2,3 s dans Loop à la sensibilité 0,5, juste avant son breakdown (kicks faibles). Voir la note J4.
-- Vérifications manuelles en attente : brancher ou débrancher un casque pendant une capture de la sortie système ; repli Windows 10 vu seulement par les tests (pas de moyen de le forcer sous Windows 11).
+- Vérifications manuelles en attente : repli Windows 10 vu seulement par les tests (pas de moyen de le forcer sous Windows 11) ; installation de WebView2 par l'installeur sur une machine qui ne l'a pas. (Casque branché ou débranché : retiré par l'auteur.)
+- Mineurs reportés des revues J5 et J6 : voir les notes de vérification J5 et J6.
 - Points mineurs de la première revue, non repris :
   - `media_session_matches` en « contient » ;
   - allocation par bloc sur le thread de capture ;
@@ -101,13 +116,17 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Suite
 
-1. J6 (publication) : conception et plan 6 à rédiger et faire valider avant tout code. Mineurs reportés de la revue J5 : voir la note de vérification J5. Le README et la licence restent à l'auteur : lui proposer le texte. À y faire figurer (demande de l'auteur, 2026-11-28) :
+1. **Publication, par l'auteur** : créer `README.md` et `LICENSE` (textes proposés en fin de J6, dans la conversation), publier le brouillon `v1.0.0`, rendre le dépôt public. Le README doit mentionner (demande de l'auteur, 2026-11-28) :
    - seul l'aperçu de l'app tourne à 25 images par seconde ; l'overlay dans OBS (ou un autre logiciel de stream) peut tourner à 60 images par seconde, selon la cadence de la source navigateur ;
    - en cas de page blanche ou de plantage de l'interface sur une machine : lancer avec `PRESHOWBEAT_WEBVIEW=standard` (plus de mémoire, comportement par défaut de WebView2).
+2. Prochaine version : pour chaque release, mettre la version du `Cargo.toml` et une section du `CHANGELOG.md` à jour, puis poser le tag `vX.Y.Z` (ou `vX.Y.Z-rc.N` pour un essai).
 
-### Après la V1 (idée de l'auteur, 2026-11-27)
+### Après la V1 (idées de l'auteur)
 
-**Personnalisation complète de l'overlay** :
+- (2026-11-28) Autres langues dans l'app (le README pourra alors être traduit ou complété).
+- (2026-11-28) Bouton GitHub dans l'app.
+
+**Personnalisation complète de l'overlay** (2026-11-27) :
 - disposition des jauges : autour du cercle, en bas ou ailleurs ;
 - forme et style des barres ;
 - taille et position du cercle et de l'image centrale.
@@ -125,6 +144,8 @@ npm test -w overlay
 npm test -w app/ui
 cargo run -p preshowbeat         # application
 cargo build -p preshowbeat --release
+npm run release:build            # installeur NSIS (target/release/bundle/nsis/)
+npm run test:release             # outil de release et garde-fous de release.yml
 cargo run -p psb-dev -- --list
 cargo run -p psb-dev -- --source Metrolist.exe [--record-trace traces/<nom>.psbtrace]
 cargo run -p psb-replay -- <fichiers> [--expect crates/psb-core/tests/reference-tracks.toml] [--sweep]
