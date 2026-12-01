@@ -44,3 +44,6 @@ cc0-sources/
 
 # Sorties de l'outil de release (CI)
 dist-release/
+
+# Captures d'essai de l'auteur (peuvent contenir des chemins personnels)
+Captures test J6/
