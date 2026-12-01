@@ -1,7 +1,11 @@
 name: Release
 
 # Un tag v* produit une release GitHub en brouillon : installeur NSIS et sa somme SHA-256.
-# La publication reste manuelle. Si le brouillon existe déjà : le supprimer, puis relancer le job.
+# La publication reste manuelle. Si une release ou un brouillon existe déjà pour le tag,
+# le workflow s'arrête : supprimer le brouillon (gh release delete <tag> --yes), puis relancer.
+#
+# Sécurité : seuls `guard` et `publish` ont le jeton en écriture. Ils n'exécutent ni le code
+# du dépôt, ni ses dépendances, ni d'action tierce (testé par tools/release/workflow.test.ts).
 
 on:
   push:
@@ -11,16 +15,38 @@ permissions:
   contents: read
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # nécessaire pour voir les brouillons
+    steps:
+      - name: Aucune release existante pour ce tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "::error::Une release ou un brouillon existe déjà pour $TAG : le supprimer (gh release delete $TAG --yes), puis relancer."
+            exit 1
+          fi
+
   checks:
+    needs: guard
     uses: ./.github/workflows/ci.yml
 
-  release:
+  build:
     needs: checks
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      prerelease: ${{ steps.prep.outputs.prerelease }}
+      name: ${{ steps.installer.outputs.name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -36,24 +62,42 @@ jobs:
         run: |
           $files = @(Get-ChildItem target/release/bundle/nsis -Filter *-setup.exe)
           if ($files.Count -ne 1) { throw "Attendu exactement un installeur, trouvé $($files.Count)" }
-          "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force dist-release | Out-Null
+          Copy-Item $files[0].FullName dist-release/
           "name=$($files[0].Name)" >> $env:GITHUB_OUTPUT
       - name: Notes et somme SHA-256
         id: prep
         env:
           TAG: ${{ github.ref_name }}
-          INSTALLER: ${{ steps.installer.outputs.path }}
-        run: node tools/release/prepare.ts --tag "$env:TAG" --installer "$env:INSTALLER" --out dist-release
+          NAME: ${{ steps.installer.outputs.name }}
+        run: node tools/release/prepare.ts --tag "$env:TAG" --installer "dist-release/$env:NAME" --out dist-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist-release
       - name: Release en brouillon
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          INSTALLER: ${{ steps.installer.outputs.path }}
-          NAME: ${{ steps.installer.outputs.name }}
-          PRERELEASE: ${{ steps.prep.outputs.prerelease }}
+          NAME: ${{ needs.build.outputs.name }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          $pre = @()
-          if ($env:PRERELEASE -eq "true") { $pre = @("--prerelease") }
-          gh release create "$env:TAG" "$env:INSTALLER" "dist-release/$env:NAME.sha256" `
-            --draft --title "PreShowBeat $env:TAG" --notes-file dist-release/notes.md @pre
-          if ($LASTEXITCODE -ne 0) { throw "gh release create a échoué (brouillon déjà existant ?)" }
+          pre=()
+          if [ "$PRERELEASE" = "true" ]; then pre=(--prerelease); fi
+          gh release create "$TAG" "dist-release/$NAME" "dist-release/$NAME.sha256" \
+            --repo "$REPO" --draft --title "PreShowBeat $TAG" \
+            --notes-file dist-release/notes.md "${pre[@]}"
