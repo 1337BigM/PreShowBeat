@@ -5,7 +5,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
-## [1.0.0] - 2026-11-28
+## [1.0.0] - 2026-12-02
 
 Première version publique.
 
