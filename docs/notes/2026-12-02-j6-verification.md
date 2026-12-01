@@ -56,3 +56,12 @@ Mineurs reportés :
   - désinstallation, avec ou sans suppression des données : demande de fermer l'app, suppression propre.
 - Non vérifié : installation de WebView2 sur une machine qui ne l'a pas (aucune machine Windows 10 disponible).
 - Nom d'utilisateur Windows de l'auteur : absent de l'exe installé depuis la `rc.1` (recherche ASCII et UTF-16).
+
+## Contrôle avant le passage en public
+
+Sur tout l'historique de `main` après fusion de `j6` :
+- nom d'utilisateur Windows de l'auteur : 0 occurrence ; seule ligne avec `C:\Users\` : la consigne de recherche du plan 6 ;
+- une seule identité (auteur et committer), aucun trailer d'attribution ;
+- motifs de secrets (clés privées, jetons GitHub, AWS, `sk-`) : seule occurrence, la liste de motifs du plan 6 ; aucun fichier `.env` ;
+- aucun fichier sous `traces/` ni `cc0-sources/` ;
+- `rc.2` : workflow restructuré validé (`guard`, `checks`, `build`, `publish` verts, somme vérifiée).
