@@ -65,3 +65,9 @@ Sur tout l'historique de `main` après fusion de `j6` :
 - motifs de secrets (clés privées, jetons GitHub, AWS, `sk-`) : seule occurrence, la liste de motifs du plan 6 ; aucun fichier `.env` ;
 - aucun fichier sous `traces/` ni `cc0-sources/` ;
 - `rc.2` : workflow restructuré validé (`guard`, `checks`, `build`, `publish` verts, somme vérifiée).
+
+## Publication
+
+- `README.md` et `LICENSE` (MIT, « Le Big M ») : textes proposés puis validés par l'auteur, écrits à sa demande.
+- Le tag `v1.0.0` est reposé sur le commit qui les contient (le premier brouillon, jamais publié, est supprimé), pour que l'archive source de la release les inclue. Release recréée par la CI, puis publiée à la demande de l'auteur.
+- Reste à l'auteur : rendre le dépôt public.

@@ -1,4 +1,4 @@
-# État du projet et suite — J6 terminé (V1), suite : publication par l'auteur, puis après la V1
+# État du projet et suite — J6 terminé (V1 publiée), suite : dépôt public, puis après la V1
 
 Date : 2026-12-02 · Document de reprise : à lire en premier.
 
@@ -26,7 +26,8 @@ Date : 2026-12-02 · Document de reprise : à lire en premier.
 ## Branches et dépôt
 
 - `main` : J0 à J6. Poussée sur le dépôt privé `origin` (GitHub). Les branches `j4`, `j5` et `j6` y sont fusionnées et supprimées.
-- Tag `v1.0.0` : release en brouillon créée par la CI (installeur + `.sha256`). Les brouillons et tags `rc` sont supprimés.
+- Tag `v1.0.0` : release créée par la CI (installeur + `.sha256`), puis publiée à la demande de l'auteur. Les brouillons et tags `rc` sont supprimés.
+- `README.md` et `LICENSE` (MIT) : textes validés par l'auteur, écrits à sa demande le 2026-12-02. Ils restent à l'auteur : ne pas les modifier sans sa demande.
 - `Captures test J6/` : captures locales de l'auteur, ignorées par git (une montre un chemin personnel).
 - `backup/avant-nettoyage` : sauvegarde locale de l'historique avant le nettoyage du 2026-11-27. Ne pas pousser.
 - Règles :
@@ -116,9 +117,7 @@ Points ouverts de J2 **clos** par le plan 3 :
 
 ## Suite
 
-1. **Publication, par l'auteur** : créer `README.md` et `LICENSE` (textes proposés en fin de J6, dans la conversation), publier le brouillon `v1.0.0`, rendre le dépôt public. Le README doit mentionner (demande de l'auteur, 2026-11-28) :
-   - seul l'aperçu de l'app tourne à 25 images par seconde ; l'overlay dans OBS (ou un autre logiciel de stream) peut tourner à 60 images par seconde, selon la cadence de la source navigateur ;
-   - en cas de page blanche ou de plantage de l'interface sur une machine : lancer avec `PRESHOWBEAT_WEBVIEW=standard` (plus de mémoire, comportement par défaut de WebView2).
+1. **Rendre le dépôt public** (l'auteur) : la release `v1.0.0` est publiée, mais le dépôt est encore privé, donc elle n'est visible que de l'auteur.
 2. Prochaine version : pour chaque release, mettre la version du `Cargo.toml` et une section du `CHANGELOG.md` à jour, puis poser le tag `vX.Y.Z` (ou `vX.Y.Z-rc.N` pour un essai).
 
 ### Après la V1 (idées de l'auteur)
